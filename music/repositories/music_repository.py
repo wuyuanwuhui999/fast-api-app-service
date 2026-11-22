@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import List, Optional, Dict, Any, Tuple
 
-from sqlalchemy import func, and_, desc, select, or_, text, exists
+from sqlalchemy import func, and_, asc, desc, select, or_, text, exists
 from sqlalchemy import text
 from sqlalchemy.orm import Session, aliased
 from fastapi.logger import logger
@@ -13,7 +13,7 @@ from music.models.music_category_relation import MusicCategoryRelationModel
 from music.models.music_favorite_directory import MusicFavoriteDirectoryModel
 from music.models.music_favorite_list import MusicFavoriteListModel
 from music.models.music_model import MusicModel, MusicLikeModel
-from music.models.music_play_stat import UserMusicPlayStatModel
+from music.models.music_play_stat import MusicPlayStatModel, UserMusicPlayStatModel
 from music.models.music_record import MusicRecordModel
 from music.schemas.music_author_category_schema import MusicAuthorCategorySchema
 from music.schemas.music_favorite_schema import MusicFavoriteDirectorySchema
@@ -173,7 +173,8 @@ class MusicRepository:
                 return [], 0
 
             # ==================== 查询音乐列表 ====================
-            # 先从关联表取当前页的歌曲（按关联表 id 排序），再关联 music 表和点赞表
+            # 先按「播放量降序 + 上架时间升序」切页，再关联点赞表（与 Spring 项目 getMusicListByCategoryId 一致）
+            #   music_play_stat.music_id 对应 music.id；没有统计行的歌曲按 0 次播放处理
             rows = self.db.execute(
                 text("""
                     SELECT t3.*,
@@ -182,12 +183,15 @@ class MusicRepository:
                         SELECT t2.*
                         FROM music_category_relation t1
                         JOIN music t2 ON t1.music_id = t2.id
+                        LEFT JOIN music_play_stat ps ON ps.music_id = t2.id
                         WHERE t1.category_id = :category_id AND t2.local_play_url IS NOT NULL
-                        ORDER BY t1.id
+                        ORDER BY IFNULL(ps.play_count, 0) DESC, t2.create_time ASC
                         LIMIT :offset, :page_size
                     ) t3
                     LEFT JOIN music_like t4 ON t3.id = t4.music_id AND t4.user_id = :user_id
+                    LEFT JOIN music_play_stat ps2 ON ps2.music_id = t3.id
                     WHERE t3.id IS NOT NULL
+                    ORDER BY IFNULL(ps2.play_count, 0) DESC, t3.create_time ASC
                 """),
                 {"category_id": category_id, "offset": offset, "page_size": page_size, "user_id": user_id}
             ).mappings().all()
@@ -1120,6 +1124,11 @@ class MusicRepository:
                     (MusicModel.id == MusicLikeModel.music_id) &
                     (MusicLikeModel.user_id == user_id)
                 )
+                # 播放量统计（music_play_stat.music_id = music.id）；没有统计行的歌曲按 0 次播放处理
+                .outerjoin(
+                    MusicPlayStatModel,
+                    MusicModel.id == MusicPlayStatModel.music_id
+                )
                 .filter(
                     or_(
                         MusicModel.song_name.like(search_pattern),
@@ -1127,7 +1136,11 @@ class MusicRepository:
                         MusicModel.album_name.like(search_pattern)
                     )
                 )
-                .order_by(desc(MusicModel.is_hot), desc(MusicModel.create_time))
+                # 排序：播放量降序，再按 music.create_time 升序
+                .order_by(
+                    desc(func.ifnull(MusicPlayStatModel.play_count, 0)),
+                    asc(MusicModel.create_time)
+                )
                 .offset(offset)
                 .limit(page_size)
                 .all()
