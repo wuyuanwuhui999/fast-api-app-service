@@ -66,6 +66,17 @@ class AuthMiddleware(BaseHTTPMiddleware):
             return self._unauthorized_response("无效的认证令牌", is_websocket)
 
         user_id = user_info.get("id")
+
+        # Redis 校验：token 必须存在于 Redis（key = md5(token)，value = userId），且 userId 不在黑名单中
+        try:
+            from common.utils.token_redis import is_token_valid
+            if not is_token_valid(token, user_id):
+                logger.warning(f"[AuthMiddleware] token 已失效或账号被禁用: user_id={user_id}, path={request.url.path}")
+                return self._unauthorized_response("认证令牌已失效或账号已被禁用", is_websocket)
+        except Exception as e:
+            logger.error(f"[AuthMiddleware] Redis 校验异常，按校验失败处理: {str(e)}")
+            return self._unauthorized_response("认证服务不可用", is_websocket)
+
         if user_id:
             request.state.user_id = user_id
             request.state.user_info = user_info

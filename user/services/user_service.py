@@ -3,6 +3,7 @@ import os
 import random
 import redis
 from datetime import timedelta
+from typing import Optional
 from fastapi import Depends, HTTPException, status, UploadFile, File
 from fastapi.logger import logger
 from sqlalchemy.orm import Session
@@ -13,6 +14,8 @@ from user.schemas.user_schema import UserCreate, UserUpdate, PasswordChange, Res
 from common.config.common_database import get_db
 from common.utils.jwt_util import create_access_token
 from common.utils.result_util import ResultEntity, ResultUtil
+from common.utils.token_redis import (DEFAULT_TOKEN_TTL_SECONDS, remove_login_token,
+                                      save_login_token)
 
 # 直接从环境变量读取配置
 REDIS_URL = os.getenv("REDIS_URL")
@@ -47,16 +50,23 @@ class UserService:
             data={"sub": user_data},
             expires_delta=access_token_expires
         )
+        # 注册即登录：token 写入 Redis（key = md5(token)，value = userId）
+        save_login_token(access_token, db_user.id, ACCESS_TOKEN_EXPIRE_MINUTES * 60)
         return ResultUtil.success(
             camel_data=user_data,
             token=access_token
         )
 
-    async def get_user_data(self, current_user_id: str) -> ResultEntity:
+    async def get_user_data(self, current_user_id: str, old_token: Optional[str] = None) -> ResultEntity:
         user = self.user_repository.get_user_by_id(current_user_id)
         user_data = UserSchema.model_validate(user).dict()
         # 生成新的访问令牌，默认30天有效期
         token = create_access_token(data={"sub": user_data})
+
+        # 换 token：旧 token 从 Redis 移除，新 token 写入 Redis（key = md5(token)，value = userId）
+        if old_token:
+            remove_login_token(old_token)
+        save_login_token(token, current_user_id, DEFAULT_TOKEN_TTL_SECONDS)
 
         # 直接返回封装好的ResultEntity
         return ResultUtil.success(
@@ -115,6 +125,8 @@ class UserService:
             data={"sub": user_data},
             expires_delta=access_token_expires
         )
+        # 重置密码后签发的新 token 也写入 Redis（key = md5(token)，value = userId）
+        save_login_token(access_token, user.id, settings.access_token_expire_minutes * 60)
         return ResultUtil.success(
             camel_data=user_data,
             token=access_token
@@ -138,6 +150,8 @@ class UserService:
             data={"sub": user_data},
             expires_delta=access_token_expires
         )
+        # 邮箱验证码登录成功：token 写入 Redis（key = md5(token)，value = userId）
+        save_login_token(access_token, user.id, settings.access_token_expire_minutes * 60)
         return ResultUtil.success(
             camel_data=user_data,
             token=access_token

@@ -39,7 +39,18 @@ async def get_user_data(
     user_data = UserSchema.model_validate(user).dict()
     from common.utils.result_util import ResultUtil
     from common.utils.jwt_util import create_access_token
+    from common.utils.token_redis import (DEFAULT_TOKEN_TTL_SECONDS, remove_login_token,
+                                          save_login_token)
     token = create_access_token(data={"sub": user_data})
+
+    # 换 token：旧 token 从 Redis 移除，新 token 写入 Redis（key = md5(token)，value = userId）
+    old_token = None
+    auth_header = request.headers.get("Authorization") if request else None
+    if auth_header and auth_header.startswith("Bearer "):
+        old_token = auth_header[7:]
+    if old_token:
+        remove_login_token(old_token)
+    save_login_token(token, current_user_id, DEFAULT_TOKEN_TTL_SECONDS)
 
     # 异步记录登录日志（进入 App 时首先调用 getUserData，成功即视为一次登录）
     from user.services.login_log_service import record_login_log, get_client_ip

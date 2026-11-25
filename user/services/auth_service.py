@@ -10,6 +10,7 @@ from user.repositories.user_repository import UserRepository
 from common.schemas.user_schema import UserSchema
 from common.utils.result_util import ResultUtil
 from common.utils.jwt_util import create_access_token, get_secret_key
+from common.utils.token_redis import save_login_token
 
 # 直接从环境变量读取配置
 SECRET_KEY = os.getenv("SECRET_KEY")
@@ -39,6 +40,8 @@ class AuthService:
             data={"sub": user_data},
             expires_delta=access_token_expires
         )
+        # 把 token 写入 Redis（key = md5(token)，value = userId），供网关校验登录态
+        save_login_token(access_token, user.id, ACCESS_TOKEN_EXPIRE_MINUTES * 60)
         logger.warning(f"[token]: token={access_token}")
 
         # 异步记录登录日志

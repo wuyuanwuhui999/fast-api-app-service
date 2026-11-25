@@ -98,6 +98,12 @@ async def extract_user_id_from_token(token: str, service_name: str) -> Optional[
             logger.warning(f"[{service_name}] 无法从token解析用户ID")
             return None
 
+        # Redis 校验：token 必须存在于 Redis（key = md5(token)，value = userId），且 userId 不在黑名单中
+        from common.utils.token_redis import is_token_valid
+        if not is_token_valid(token, user_id):
+            logger.warning(f"[{service_name}] token 已失效或账号被禁用: user_id={user_id}")
+            return None
+
         logger.info(f"[{service_name}] 用户认证成功: user_id={user_id}")
         return user_id
 

@@ -40,6 +40,8 @@ URL 格式 `/service/{模块名}/**`，按 `SERVICE_MAPPING` 映射到 `{模块�
 1. 白名单路径直接放行（见下表）。
 2. 从请求头读取 `Authorization: Bearer <token>`。
 3. 用 JWT（`SECRET_KEY` + `ALGORITHM`）解析 token → 从 `sub` 解析出 `id`。
+4. **Redis 校验（登录态）**：`GET login_token:{md5(token)}` 必须存在且值等于该 `id`；并且 `black_list_user:{id}` 不存在（黑名单）。任一不满足 → 401。
+   - 为什么要 md5：JWT 200~400 字符，直接当 key 太占内存；md5 固定 32 位十六进制，Redis 里只存 userId、不存原始 token（两个项目共用一个 Redis，key 约定完全一致，token 可跨项目互认）
 4. 将 `id` 写入请求头 `X-User-Id`（`request.state.user_id`），转发给下游。
 5. 无 token / token 无效 → 返回 401。
 
