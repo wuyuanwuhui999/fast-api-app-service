@@ -13,11 +13,15 @@ from typing import Optional
 
 from common.services.llm_service import normalize_condition
 
-# 统一 FROM + JOIN：收藏(music_favorite_list)、点赞(music_like)、播放量(music_play_stat)
+# 统一 FROM + JOIN：
+#   music_like            有 user_id，直接关联
+#   music_favorite_list   没有 user_id（只有 favorite_id），用户归属在 music_favorite_directory 上
+#   music_play_stat       播放量，用于排序
 MUSIC_FROM_JOINS = """
     FROM music
     LEFT JOIN music_like ml ON ml.music_id = music.id AND ml.user_id = :user_id
-    LEFT JOIN music_favorite_list mfl ON mfl.music_id = music.id AND mfl.user_id = :user_id
+    LEFT JOIN music_favorite_list mfl ON mfl.music_id = music.id
+    LEFT JOIN music_favorite_directory mfd ON mfd.id = mfl.favorite_id AND mfd.user_id = :user_id
     LEFT JOIN music_play_stat ps ON ps.music_id = music.id
 """
 
@@ -34,7 +38,8 @@ def build_where(condition: Optional[str]) -> str:
 def build_music_page_sql(condition: Optional[str]) -> str:
     """分页取当页音乐 id（DISTINCT 防止 JOIN 造成重复行）。"""
     return f"""
-        SELECT DISTINCT music.id AS id, IFNULL(ps.play_count, 0) AS play_count
+        SELECT DISTINCT music.id AS id, IFNULL(ps.play_count, 0) AS play_count,
+               music.create_time AS create_time
         {MUSIC_FROM_JOINS}
         WHERE {build_where(condition)}
         {MUSIC_ORDER_BY}
@@ -55,11 +60,13 @@ def build_music_select_sql(condition: Optional[str], limit_only: bool = True) ->
     """agent 侧使用的简洁查询（字段带驼峰别名，结果可直接当 dict 用）。"""
     limit_clause = "LIMIT :limit"
     return f"""
-        SELECT
+        SELECT DISTINCT
             music.id, music.song_name AS songName, music.author_name AS authorName,
             music.album_name AS albumName, music.cover, music.play_url AS playUrl, music.label,
             (CASE WHEN ml.music_id IS NOT NULL THEN 1 ELSE 0 END) AS is_like,
-            (CASE WHEN mfl.music_id IS NOT NULL THEN 1 ELSE 0 END) AS is_favorite
+            (CASE WHEN mfd.id IS NOT NULL THEN 1 ELSE 0 END) AS is_favorite,
+            music.create_time AS createTime,
+            IFNULL(ps.play_count, 0) AS playCount
         {MUSIC_FROM_JOINS}
         WHERE {build_where(condition)}
         {MUSIC_ORDER_BY}

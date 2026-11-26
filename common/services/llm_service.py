@@ -16,7 +16,8 @@ from typing import Any, Dict, List, Optional
 logger = logging.getLogger(__name__)
 
 # 只允许出现在 sql_condition 里的 music 相关标识符（防止大模型臆造字段/表）
-ALLOWED_TABLES = ("music", "music_like", "music_favorite_list", "music_category", "music_category_relation")
+ALLOWED_TABLES = ("music", "music_like", "music_favorite_list", "music_favorite_directory",
+                  "music_category", "music_category_relation")
 
 # 禁止出现的关键字（只允许只读查询）
 FORBIDDEN_KEYWORDS = (
