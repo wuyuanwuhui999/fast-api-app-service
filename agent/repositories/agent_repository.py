@@ -18,30 +18,9 @@ class AgentRepository:
         self.db = db
 
     async def get_model_by_id(self, model_id: str) -> Optional[ChatModelSchema]:
-        """根据模型ID获取模型配置"""
-        try:
-            from chat.models.chat_model import ChatModel
-            
-            model = self.db.query(ChatModel).filter(
-                ChatModel.id == model_id,
-                ChatModel.disabled == 0
-            ).first()
-            
-            if model:
-                return ChatModelSchema(
-                    id=model.id,
-                    type=model.type,
-                    api_key=model.api_key,
-                    model_name=model.model_name,
-                    base_url=model.base_url,
-                    disabled=model.disabled,
-                    create_time=model.create_time,
-                    update_time=model.update_time
-                )
-            return None
-        except Exception as e:
-            logger.error(f"获取模型配置失败: {str(e)}")
-            return None
+        """根据模型ID获取模型配置（委托 common/repositories/model_config_repository.py，与 music 智能搜索同一入口）"""
+        from common.repositories.model_config_repository import ModelConfigRepository
+        return ModelConfigRepository(self.db).get_model_by_id(model_id)
 
     async def save_chat_history(self, chat_data: ChatHistorySchema) -> bool:
         """保存聊天记录到数据库"""
@@ -134,73 +113,33 @@ class AgentRepository:
             self,
             sql_condition: str,
             keyword: str,
-            limit: int = 20
+            limit: int = 20,
+            user_id: Optional[str] = None
     ) -> List[Dict[str, Any]]:
-        """
-        执行音乐查询
-        
+        """执行大模型生成的音乐查询条件。
+
+        SQL 拼装统一走 common/services/music_sql_builder.py（与 music 智能搜索同一份实现）：
+        固定 FROM music，并补上 music_like / music_favorite_list / music_play_stat 的 JOIN，
+        这样提示词里让模型引用的收藏/点赞条件也能正常执行。
+
         Args:
-            sql_condition: SQL WHERE条件
+            sql_condition: SQL WHERE 条件（可含 :keyword / :user_id 占位符）
             keyword: 搜索关键词
             limit: 最大返回数量
+            user_id: 当前用户ID（收藏/点赞状态绑定用）
         """
         try:
-            like_keyword = f"%{keyword}%"
-            
-            # 如果没有提供有效的 SQL 条件，使用默认查询
-            # 注意：下划线字段统一起驼峰别名（song_name AS songName），查询结果直接就是驼峰字段
-            if not sql_condition or sql_condition.strip() == "":
-                full_sql = """
-                    SELECT 
-                        id, song_name AS songName, author_name AS authorName, album_name AS albumName,
-                        cover, play_url AS playUrl, label
-                    FROM music 
-                    WHERE song_name LIKE :keyword 
-                       OR author_name LIKE :keyword 
-                       OR label LIKE :keyword
-                    LIMIT :limit
-                """
-                result = self.db.execute(
-                    text(full_sql), 
-                    {"keyword": like_keyword, "limit": limit}
-                )
-            else:
-                # 处理 SQL 条件：将 %%s%% 或 %s 替换为 :keyword
-                # 注意：需要移除单引号，因为参数化查询会自动处理字符串转义
-                processed_condition = sql_condition
-                
-                # 替换 %%s%% 为 :keyword（不带引号）
-                processed_condition = re.sub(r"'%%s%%'", ":keyword", processed_condition)
-                processed_condition = re.sub(r'"%%s%%"', ":keyword", processed_condition)
-                processed_condition = re.sub(r"%%s%%", ":keyword", processed_condition)
-                
-                # 替换 %s 为 :keyword（不带引号）
-                processed_condition = re.sub(r"'%s'", ":keyword", processed_condition)
-                processed_condition = re.sub(r'"%s"', ":keyword", processed_condition)
-                processed_condition = re.sub(r"%s", ":keyword", processed_condition)
-                
-                # 构建完整 SQL（SELECT 列表用驼峰别名，WHERE 里仍是数据库真实列名）
-                full_sql = f"""
-                    SELECT 
-                        id, song_name AS songName, author_name AS authorName, album_name AS albumName,
-                        cover, play_url AS playUrl, label
-                    FROM music 
-                    WHERE {processed_condition}
-                    LIMIT :limit
-                """
-                
-                logger.info(f"[execute_music_query] Original condition: {sql_condition}")
-                logger.info(f"[execute_music_query] Processed condition: {processed_condition}")
-                logger.info(f"[execute_music_query] Full SQL: {full_sql}")
-                logger.info(f"[execute_music_query] keyword param: {like_keyword}")
-                
-                # 执行查询
-                result = self.db.execute(
-                    text(full_sql), 
-                    {"keyword": like_keyword, "limit": limit}
-                )
-            
-            # 结果 key 直接用 SQL 里的驼峰别名（SELECT song_name AS songName ...），无需再手工映射
+            from common.services.music_sql_builder import build_music_select_sql
+
+            full_sql = build_music_select_sql(sql_condition)
+            params = {
+                "keyword": f"%{keyword}%",
+                "user_id": user_id or "",
+                "limit": limit,
+            }
+            logger.info(f"[execute_music_query] condition={sql_condition} | keyword={keyword} | user_id={user_id}")
+
+            result = self.db.execute(text(full_sql), params)
             rows = result.mappings().all()
             return [dict(row) for row in rows]
         except Exception as e:

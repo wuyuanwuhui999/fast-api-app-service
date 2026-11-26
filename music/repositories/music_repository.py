@@ -191,7 +191,7 @@ class MusicRepository:
                     LEFT JOIN music_like t4 ON t3.id = t4.music_id AND t4.user_id = :user_id
                     LEFT JOIN music_play_stat ps2 ON ps2.music_id = t3.id
                     WHERE t3.id IS NOT NULL
-                    ORDER BY IFNULL(ps2.play_count, 0) DESC, t3.create_time ASC
+                    ORDER BY IFNULL(ps2.play_count, 0) DESC
                 """),
                 {"category_id": category_id, "offset": offset, "page_size": page_size, "user_id": user_id}
             ).mappings().all()
@@ -1158,6 +1158,74 @@ class MusicRepository:
         except Exception as e:
             logger.error(f"搜索音乐失败: {str(e)}", exc_info=True)
             return [], 0
+
+    def search_music_by_condition(
+            self,
+            condition: str,
+            keyword: str,
+            user_id: str,
+            page_num: int = 1,
+            page_size: int = 20
+    ) -> Tuple[List[Dict[str, Any]], int]:
+        """智能搜索：按大模型生成的 WHERE 条件分页查询。
+
+        步骤：先用 COUNT 拿 total，再按「播放量降序 + create_time 升序」取当页 id，
+        最后按 id 取完整音乐信息 + 收藏状态，返回结构与普通搜索完全一致。
+
+        Args:
+            condition: 大模型生成的 WHERE 条件（已通过 validate_sql_condition 校验）
+            keyword: 搜索关键词（绑定到 :keyword 占位符）
+            user_id: 当前用户ID（绑定到 :user_id，用于收藏/点赞状态）
+            page_num: 页码
+            page_size: 每页数量
+
+        Returns:
+            Tuple[List[Dict[str, Any]], int]: (音乐列表, 总记录数)
+        """
+        try:
+            from common.services.music_sql_builder import build_music_count_sql, build_music_page_sql
+
+            offset = (page_num - 1) * page_size
+            params = {
+                "keyword": f"%{keyword}%",
+                "user_id": user_id,
+                "limit": page_size,
+                "offset": offset,
+            }
+
+            total = self.db.execute(text(build_music_count_sql(condition)), params).scalar() or 0
+            if total == 0:
+                return [], 0
+
+            rows = self.db.execute(text(build_music_page_sql(condition)), params).mappings().all()
+            ids = [row["id"] for row in rows]
+            if not ids:
+                return [], total
+
+            # 当前用户对这些歌的收藏状态（一次查出，避免逐条查询）
+            favorite_ids = {
+                r[0] for r in self.db.query(MusicLikeModel.music_id).filter(
+                    MusicLikeModel.user_id == user_id,
+                    MusicLikeModel.music_id.in_(ids)
+                ).all()
+            }
+
+            music_objs = self.db.query(MusicModel).filter(MusicModel.id.in_(ids)).all()
+            by_id = {m.id: m for m in music_objs}
+
+            music_list: List[Dict[str, Any]] = []
+            for music_id in ids:  # 保持 SQL 里的排序
+                music_obj = by_id.get(music_id)
+                if music_obj is None:
+                    continue
+                music_dict = self._music_to_dict(music_obj)
+                music_dict["is_favorite"] = 1 if music_id in favorite_ids else 0
+                music_list.append(music_dict)
+
+            return music_list, total
+        except Exception as e:
+            logger.error(f"智能搜索查询失败: {str(e)}", exc_info=True)
+            raise
 
     def query_music_by_conditions(
         self,

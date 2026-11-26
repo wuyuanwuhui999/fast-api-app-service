@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, Query, Header, HTTPException, Path, Body
-from typing import Optional, List
+from typing import Literal, Optional, List
 
 from common.utils.result_util import ResultEntity
 from music.schemas.music_favorite_schema import FavoriteDirectoryCreateSchema, FavoriteDirectoryUpdateSchema
@@ -420,6 +420,9 @@ async def search_music(
     keyword: str = Query(..., description="搜索关键词（支持歌曲名、歌手名、专辑名模糊匹配）"),
     pageNum: int = Query(1, ge=1, description="页码，从1开始"),
     pageSize: int = Query(20, ge=1, le=500, description="每页数量，最大500"),
+    searchMode: Literal["normal", "smart"] = Query("normal", description="搜索模式：normal 普通模糊搜索（默认）/ smart 大模型智能搜索"),
+    modelId: Optional[str] = Query(None, description="智能模式必填：chat_model 表里的模型ID"),
+    searchId: Optional[str] = Query(None, description="智能模式必填：搜索会话ID（前端生成 UUID，分页时各页透传同一个）"),
     current_user_id: str = Depends(get_user_id_from_header),
     music_service: MusicService = Depends()
 ) -> ResultEntity:
@@ -433,17 +436,23 @@ async def search_music(
         keyword: 搜索关键词
         pageNum: 页码，从1开始
         pageSize: 每页数量，最大500
+        searchMode: normal（默认，原逻辑）/ smart（大模型智能搜索，失败自动降级 normal）
+        modelId: 智能模式必填，查 chat_model 表决定用哪个模型
+        searchId: 智能模式必填，同一 searchId 复用已生成的 SQL
         current_user_id: 当前登录用户ID（由网关透传）
         music_service: 音乐服务实例
 
     Returns:
-        ResultEntity: 搜索结果列表（包含 isFavorite 字段）
+        ResultEntity: 搜索结果列表（包含 isFavorite 字段）+ total；智能模式会在 msg 里说明是否复用了查询条件
     """
     return await music_service.search_music(
         user_id=current_user_id,
         keyword=keyword,
         page_num=pageNum,
-        page_size=pageSize
+        page_size=pageSize,
+        search_mode=searchMode,
+        model_id=modelId,
+        search_id=searchId
     )
 
 @router.get("/queryMusic", response_model=ResultEntity)

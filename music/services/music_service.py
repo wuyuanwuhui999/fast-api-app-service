@@ -19,6 +19,11 @@ class MusicService:
 
     def __init__(self, db: Session = Depends(get_db)):
         self.music_repository = MusicRepository(db)
+        # 智能搜索（searchMode=smart）用到的缓存表 / 模型配置
+        from music.repositories.music_search_sql_repository import MusicSearchSqlRepository
+        from common.repositories.model_config_repository import ModelConfigRepository
+        self.search_sql_repository = MusicSearchSqlRepository(db)
+        self.model_config_repository = ModelConfigRepository(db)
 
     async def get_keyword_music(
             self,
@@ -629,7 +634,10 @@ class MusicService:
         user_id: str,
         keyword: str,
         page_num: int = 1,
-        page_size: int = 20
+        page_size: int = 20,
+        search_mode: str = "normal",
+        model_id: Optional[str] = None,
+        search_id: Optional[str] = None
     ) -> ResultEntity:
         """
         根据关键词搜索音乐
@@ -667,20 +675,138 @@ class MusicService:
             if page_size > 500:
                 page_size = 500
 
-            # 执行搜索
-            music_list, total = self.music_repository.search_music_by_keyword(
-                keyword=keyword,
-                user_id=user_id,
-                page_num=page_num,
-                page_size=page_size
-            )
+            # 智能模式：调用大模型生成查询条件（任何异常都回落普通搜索）
+            if search_mode == "smart":
+                return await self._smart_search(
+                    user_id=user_id,
+                    keyword=keyword,
+                    page_num=page_num,
+                    page_size=page_size,
+                    model_id=model_id,
+                    search_id=search_id
+                )
 
-            # 使用 ResultUtil 返回数据（自动转换驼峰）
-            return ResultUtil.success(data=music_list, total=total)
+            # 普通模式：完全保持原逻辑（模糊匹配）
+            return self._normal_search(user_id, keyword, page_num, page_size)
 
         except Exception as e:
             logger.error(f"搜索音乐失败: {str(e)}", exc_info=True)
             return ResultUtil.fail(msg=f"搜索音乐失败: {str(e)}", data=None)
+
+
+    def _normal_search(self, user_id: str, keyword: str, page_num: int, page_size: int,
+                       msg: Optional[str] = None) -> ResultEntity:
+        """普通搜索（song_name / author_name / album_name 模糊匹配），智能模式的降级目标。"""
+        music_list, total = self.music_repository.search_music_by_keyword(
+            keyword=keyword,
+            user_id=user_id,
+            page_num=page_num,
+            page_size=page_size
+        )
+        return ResultUtil.success(data=music_list, total=total, msg=msg)
+
+    async def _smart_search(
+        self,
+        user_id: str,
+        keyword: str,
+        page_num: int,
+        page_size: int,
+        model_id: Optional[str],
+        search_id: Optional[str]
+    ) -> ResultEntity:
+        """智能搜索：按 searchId 复用缓存 → 生成 → 校验 → 分页执行。
+
+        任何一步拿不到有效 SQL（未传参、模型不可用、无查询条件、条件不合法、执行失败）
+        都回落到普通搜索，并在 msg 里给出可读提示；异常细节只写日志。
+        """
+        from common.services.llm_service import generate_music_sql, validate_sql_condition
+
+        # ---- 参数校验 ----
+        if not model_id or not model_id.strip():
+            return self._normal_search(user_id, keyword, page_num, page_size,
+                                       msg="智能搜索缺少 modelId，已使用普通搜索")
+        if not search_id or not search_id.strip():
+            return self._normal_search(user_id, keyword, page_num, page_size,
+                                       msg="智能搜索缺少 searchId，已使用普通搜索")
+
+        try:
+            # ---- 1. 复用：同一 searchId + 同一 keyword 直接用已缓存的 SQL ----
+            cached = self.search_sql_repository.get_by_search_id(search_id, user_id)
+            if cached is not None and (cached.keyword or "").strip() == keyword:
+                ok, reason = validate_sql_condition(cached.sql_condition)
+                if ok:
+                    try:
+                        music_list, total = self.music_repository.search_music_by_condition(
+                            condition=cached.sql_condition, keyword=keyword, user_id=user_id,
+                            page_num=page_num, page_size=page_size
+                        )
+                        logger.info(f"[SmartSearch] 复用缓存: searchId={search_id}, user_id={user_id}")
+                        return ResultUtil.success(data=music_list, total=total,
+                                                  msg="智能搜索：复用已保存的查询条件")
+                    except Exception as e:
+                        # 缓存的 SQL 执行失败：删掉缓存，回去重新生成
+                        logger.warning(f"[SmartSearch] 缓存 SQL 执行失败，删除缓存后重新生成: {str(e)}")
+                        self.search_sql_repository.delete_by_search_id(search_id, user_id)
+                else:
+                    logger.warning(f"[SmartSearch] 缓存的查询条件不合法（{reason}），重新生成")
+                    self.search_sql_repository.delete_by_search_id(search_id, user_id)
+
+            # ---- 2. 生成：按 modelId 取模型配置，调用大模型 ----
+            model_config = self.model_config_repository.get_model_by_id(model_id.strip())
+            if model_config is None:
+                return self._normal_search(user_id, keyword, page_num, page_size,
+                                           msg="智能搜索模型不存在或已禁用，已使用普通搜索")
+
+            intent = await generate_music_sql(keyword, model_config, user_id)
+
+            if intent.get("action") != "search":
+                logger.info(f"[SmartSearch] 大模型判定非查询意图: {intent.get('action')}")
+                return self._normal_search(user_id, keyword, page_num, page_size,
+                                           msg="智能搜索未识别出查询意图，已使用普通搜索")
+
+            condition = (intent.get("sql_condition") or "").strip()
+            if not condition:
+                return self._normal_search(user_id, keyword, page_num, page_size,
+                                           msg="智能搜索未生成有效查询条件，已使用普通搜索")
+
+            # ---- 3. 校验：只读白名单 ----
+            ok, reason = validate_sql_condition(condition)
+            if not ok:
+                logger.warning(f"[SmartSearch] 生成的查询条件不合法: {reason} | condition={condition}")
+                return self._normal_search(user_id, keyword, page_num, page_size,
+                                           msg=f"智能搜索生成的查询条件不合法（{reason}），已使用普通搜索")
+
+            # ---- 4. 写缓存 ----
+            self.search_sql_repository.upsert(
+                search_id=search_id.strip(),
+                user_id=user_id,
+                keyword=keyword,
+                model_id=model_id.strip(),
+                sql_condition=condition,
+                search_keyword=intent.get("search_keyword"),
+                search_type=intent.get("search_type"),
+                explanation=intent.get("explanation"),
+            )
+
+            # ---- 5. 分页执行 ----
+            try:
+                music_list, total = self.music_repository.search_music_by_condition(
+                    condition=condition, keyword=keyword, user_id=user_id,
+                    page_num=page_num, page_size=page_size
+                )
+            except Exception as e:
+                logger.error(f"[SmartSearch] 执行生成的 SQL 失败: {str(e)}", exc_info=True)
+                self.search_sql_repository.delete_by_search_id(search_id, user_id)
+                return self._normal_search(user_id, keyword, page_num, page_size,
+                                           msg="智能搜索执行失败，已使用普通搜索")
+
+            logger.info(f"[SmartSearch] 生成并执行成功: searchId={search_id}, total={total}")
+            return ResultUtil.success(data=music_list, total=total, msg="智能搜索：已生成查询条件")
+
+        except Exception as e:
+            logger.error(f"[SmartSearch] 智能搜索异常，降级普通搜索: {str(e)}", exc_info=True)
+            return self._normal_search(user_id, keyword, page_num, page_size,
+                                       msg="智能搜索异常，已使用普通搜索")
 
     async def query_music(
         self,
