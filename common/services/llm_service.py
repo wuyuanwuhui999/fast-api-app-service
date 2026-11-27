@@ -239,6 +239,46 @@ def get_music_system_prompt(user_id: str) -> str:
             """
 
 
+# ==================== 智能搜索（music 模块）专用提示词 ====================
+# music 模块只需要 action = "search" 的分支：action = "tool"（收藏夹/分享等工具调用）属于
+# agent 模块的能力，搜索场景下不该让模型输出工具意图，所以从完整提示词里
+#   1) 把 action 枚举收窄为 search | none
+#   2) 把 Action Rules 换成只讲查询/无关两类
+#   3) 删掉所有 action = "tool" 的示例
+def get_music_search_system_prompt(user_id: str) -> str:
+    """音乐模块智能搜索专用提示词（无任何工具调用相关内容）。"""
+    lines = get_music_system_prompt(user_id).split("\n")
+
+    # 1) action 枚举收窄
+    lines = [line.replace('"action": "search | tool | none"', '"action": "search | none"') for line in lines]
+
+    # 2) 重写 Action Rules 区块（# Action Rules ... 到 # SQL Generation Rules 之前）
+    start = next((i for i, l in enumerate(lines) if l.strip().startswith("# Action Rules")), None)
+    end = next((i for i, l in enumerate(lines) if l.strip().startswith("# SQL Generation Rules")), None)
+    if start is not None and end is not None and end > start:
+        indent = lines[start][:len(lines[start]) - len(lines[start].lstrip())]
+        lines[start:end] = [
+            f"{indent}# Action Rules（本提示词只用于音乐搜索，不处理任何工具调用）",
+            f'{indent}1. 用户想「查询/搜索/推荐」音乐信息 -> action = "search"，并给出 sql_condition。',
+            f'{indent}2. 与音乐完全无关（如问天气、写代码），或不涉及查询的操作类请求（往收藏夹加歌、创建/删除/重命名收藏夹、',
+            f'{indent}   分享歌曲到音乐圈等）-> action = "none"，is_music_related = false，sql_condition 为空字符串 ""。',
+            "",
+        ]
+
+    # 3) 删除 action = "tool" 的示例块（一个示例 = 从 User Input: 到下一个 User Input: 之前）
+    starts = [i for i, l in enumerate(lines) if l.strip().startswith("User Input:")]
+    bounds = [(starts[k], starts[k + 1] if k + 1 < len(starts) else len(lines)) for k in range(len(starts))]
+    for s0, s1 in reversed(bounds):
+        if any('"action": "tool"' in l for l in lines[s0:s1]):
+            del lines[s0:s1]
+
+    prompt = "\n".join(lines)
+    if '"action": "tool"' in prompt:
+        logger.warning("[llm] 智能搜索提示词里仍残留 action=tool 内容，请检查 get_music_search_system_prompt")
+    return prompt
+
+
+
 def create_chat_model(model_config: Any, show_think: bool = False) -> Any:
     """根据 chat_model 表的配置创建对应的聊天模型实例（ollama / online）。"""
     try:
@@ -308,11 +348,16 @@ async def generate_music_sql(
         model_config: Any,
         user_id: str,
         history: Optional[List[tuple]] = None,
+        search_only: bool = False,
 ) -> Dict[str, Any]:
     """让大模型把自然语言转成音乐查询条件（NL2SQL）。
 
     返回 dict：{action, is_music_related, explanation, search_type, search_keyword,
                sql_condition, join_tables}
+    Args:
+        search_only: True 时使用「智能搜索专用提示词」（只有 action=search/none，没有工具调用规则），
+                     music 模块传 True；agent 模块保持 False（需要 action=tool 的工具分支）。
+
     任何异常（模型创建失败、超时、返回不是 JSON）都会回落到 fallback_intent_extraction。
     """
     chat_model = create_chat_model(model_config, show_think=False)
@@ -320,7 +365,8 @@ async def generate_music_sql(
         logger.warning("[llm] 模型不可用，使用规则降级提取")
         return fallback_intent_extraction(prompt)
 
-    messages = [("system", get_music_system_prompt(user_id))]
+    system_prompt = get_music_search_system_prompt(user_id) if search_only else get_music_system_prompt(user_id)
+    messages = [("system", system_prompt)]
     if history:
         messages.extend(history)
     messages.append(("human", f"用户输入: {prompt}"))

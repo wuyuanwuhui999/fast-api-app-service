@@ -718,6 +718,8 @@ class MusicService:
 
         任何一步拿不到有效 SQL（未传参、模型不可用、无查询条件、条件不合法、执行失败）
         都回落到普通搜索，并在 msg 里给出可读提示；异常细节只写日志。
+
+        提示词走 search_only 版本（只有 action=search/none，不含 agent 的工具调用规则）。
         """
         from common.services.llm_service import generate_music_sql, validate_sql_condition
 
@@ -757,7 +759,8 @@ class MusicService:
                 return self._normal_search(user_id, keyword, page_num, page_size,
                                            msg="智能搜索模型不存在或已禁用，已使用普通搜索")
 
-            intent = await generate_music_sql(keyword, model_config, user_id)
+            # music 模块只需要 action=search 的提示词，agent 的工具调用（action=tool）规则不参与搜索
+            intent = await generate_music_sql(keyword, model_config, user_id, search_only=True)
 
             if intent.get("action") != "search":
                 logger.info(f"[SmartSearch] 大模型判定非查询意图: {intent.get('action')}")
