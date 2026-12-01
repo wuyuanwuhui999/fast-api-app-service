@@ -25,8 +25,10 @@ MUSIC_FROM_JOINS = """
     LEFT JOIN music_play_stat ps ON ps.music_id = music.id
 """
 
-# 排序：播放量降序，再按上架时间升序（与普通搜索保持一致）
-MUSIC_ORDER_BY = "ORDER BY IFNULL(ps.play_count, 0) DESC, music.create_time ASC"
+# 排序：播放量降序 → 上架时间升序 → music.id 升序兜底。
+# 最后这个 id 很关键：前两个键并列时（大量歌曲 play_count 都是 0），
+# 没有唯一兜底键 MySQL 翻页会出现「第 1 页和第 2 页重复 / 漏数据」。
+MUSIC_ORDER_BY = "ORDER BY IFNULL(ps.play_count, 0) DESC, music.create_time ASC, music.id ASC"
 
 
 def build_where(condition: Optional[str]) -> str:

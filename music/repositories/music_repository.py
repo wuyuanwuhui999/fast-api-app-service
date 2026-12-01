@@ -1136,10 +1136,11 @@ class MusicRepository:
                         MusicModel.album_name.like(search_pattern)
                     )
                 )
-                # 排序：播放量降序，再按 music.create_time 升序
+                # 排序：播放量降序 → music.create_time 升序 → id 升序兜底（避免并列值导致翻页重复/漏数据）
                 .order_by(
                     desc(func.ifnull(MusicPlayStatModel.play_count, 0)),
-                    asc(MusicModel.create_time)
+                    asc(MusicModel.create_time),
+                    asc(MusicModel.id)
                 )
                 .offset(offset)
                 .limit(page_size)

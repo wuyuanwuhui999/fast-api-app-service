@@ -422,7 +422,6 @@ async def search_music(
     pageSize: int = Query(20, ge=1, le=500, description="每页数量，最大500"),
     searchMode: Literal["normal", "smart"] = Query("normal", description="搜索模式：normal 普通模糊搜索（默认）/ smart 大模型智能搜索"),
     modelId: Optional[str] = Query(None, description="智能模式必填：chat_model 表里的模型ID"),
-    searchId: Optional[str] = Query(None, description="智能模式必填：搜索会话ID（前端生成 UUID，分页时各页透传同一个）"),
     current_user_id: str = Depends(get_user_id_from_header),
     music_service: MusicService = Depends()
 ) -> ResultEntity:
@@ -438,7 +437,7 @@ async def search_music(
         pageSize: 每页数量，最大500
         searchMode: normal（默认，原逻辑）/ smart（大模型智能搜索，失败自动降级 normal）
         modelId: 智能模式必填，查 chat_model 表决定用哪个模型
-        searchId: 智能模式必填，同一 searchId 复用已生成的 SQL
+        说明：智能模式按 keyword 复用已生成的 SQL（同一关键词翻页只调一次大模型，不需要额外的会话ID）
         current_user_id: 当前登录用户ID（由网关透传）
         music_service: 音乐服务实例
 
@@ -451,8 +450,7 @@ async def search_music(
         page_num=pageNum,
         page_size=pageSize,
         search_mode=searchMode,
-        model_id=modelId,
-        search_id=searchId
+        model_id=modelId
     )
 
 @router.get("/queryMusic", response_model=ResultEntity)

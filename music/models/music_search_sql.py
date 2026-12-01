@@ -1,7 +1,10 @@
-"""智能搜索的 SQL 缓存表模型：同一个 searchId 只让大模型生成一次 SQL。
+"""智能搜索的 SQL 缓存表模型：同一个关键词只让大模型生成一次 SQL。
 
-表结构（见 play.sql / music_search_sql 建表语句）：
-- 唯一索引 (search_id, user_id)：保证同一用户同一 searchId 只有一条
+分页加载时按 keyword（+ user_id）取已生成的 WHERE 条件，然后在外面套 LIMIT/OFFSET，
+所以同一关键词翻多少页都不需要再调大模型。
+
+表结构（见 play.sql）：
+- 唯一索引 (keyword[255], user_id)：同一用户同一关键词只保留一条
 - 查询/复用一律带 user_id，防止跨用户复用别人生成的 SQL
 """
 from datetime import datetime
@@ -12,14 +15,13 @@ from common.config.common_database import Base
 
 
 class MusicSearchSqlModel(Base):
-    """智能搜索 SQL 缓存"""
+    """智能搜索 SQL 缓存（按关键词）"""
 
     __tablename__ = "music_search_sql"
 
     id = Column(Integer, primary_key=True, autoincrement=True, comment="主键")
-    search_id = Column(String(64), nullable=False, comment="搜索会话ID（前端生成，与 agent 的 chatId 对齐）")
     user_id = Column(String(64), nullable=False, comment="用户ID")
-    keyword = Column(String(500), nullable=False, comment="生成 SQL 时的搜索关键词")
+    keyword = Column(String(500), nullable=False, comment="搜索关键词（命中后直接复用其 sql_condition）")
     model_id = Column(String(64), nullable=True, comment="生成 SQL 使用的大模型ID")
     sql_condition = Column(Text, nullable=False, comment="大模型生成的 WHERE 条件")
     search_keyword = Column(String(255), nullable=True, comment="大模型提取的关键词")
@@ -29,6 +31,6 @@ class MusicSearchSqlModel(Base):
     update_time = Column(DateTime, default=datetime.now, onupdate=datetime.now, comment="更新时间")
 
     __table_args__ = (
-        UniqueConstraint("search_id", "user_id", name="uk_search_user"),
+        UniqueConstraint("keyword", "user_id", name="uk_keyword_user"),
         {"comment": "智能搜索SQL缓存表"},
     )
