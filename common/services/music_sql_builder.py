@@ -43,13 +43,19 @@ def build_music_base_sql(condition: Optional[str]) -> str:
     这份 SQL 会随 sql_condition 一起写进 music_search_sql.full_sql，
     方便在库里直接看到当时拼装出的完整语句；分页时在它后面追加 LIMIT/OFFSET。
     """
-    return f"""
-        SELECT DISTINCT music.id AS id, IFNULL(ps.play_count, 0) AS play_count,
-               music.create_time AS create_time
-        {MUSIC_FROM_JOINS}
-        WHERE {build_where(condition)}
-        {MUSIC_ORDER_BY}
-    """
+    # 逐行拼接（不带缩进/前导换行），与 Spring 的 MusicSmartSqlBuilder.baseSql 文本完全一致，
+    # 这样两端写进 music_search_sql.full_sql 的内容是同一份文本
+    return "\n".join([
+        "SELECT DISTINCT music.id AS id, IFNULL(ps.play_count, 0) AS play_count,",
+        "       music.create_time AS create_time",
+        "FROM music",
+        "LEFT JOIN music_like ml ON ml.music_id = music.id AND ml.user_id = :user_id",
+        "LEFT JOIN music_favorite_list mfl ON mfl.music_id = music.id",
+        "LEFT JOIN music_favorite_directory mfd ON mfd.id = mfl.favorite_id AND mfd.user_id = :user_id",
+        "LEFT JOIN music_play_stat ps ON ps.music_id = music.id",
+        "WHERE " + build_where(condition),
+        "ORDER BY IFNULL(ps.play_count, 0) DESC, music.create_time ASC, music.id ASC",
+    ])
 
 
 def build_music_page_sql(condition: Optional[str]) -> str:
