@@ -37,16 +37,24 @@ def build_where(condition: Optional[str]) -> str:
     return cond if cond else "1=1"
 
 
-def build_music_page_sql(condition: Optional[str]) -> str:
-    """分页取当页音乐 id（DISTINCT 防止 JOIN 造成重复行）。"""
+def build_music_base_sql(condition: Optional[str]) -> str:
+    """完整 SQL（SELECT + JOIN + WHERE + ORDER，**不含 LIMIT**）。
+
+    这份 SQL 会随 sql_condition 一起写进 music_search_sql.full_sql，
+    方便在库里直接看到当时拼装出的完整语句；分页时在它后面追加 LIMIT/OFFSET。
+    """
     return f"""
         SELECT DISTINCT music.id AS id, IFNULL(ps.play_count, 0) AS play_count,
                music.create_time AS create_time
         {MUSIC_FROM_JOINS}
         WHERE {build_where(condition)}
         {MUSIC_ORDER_BY}
-        LIMIT :limit OFFSET :offset
     """
+
+
+def build_music_page_sql(condition: Optional[str]) -> str:
+    """分页取当页音乐 id（DISTINCT 防止 JOIN 造成重复行）。"""
+    return build_music_base_sql(condition) + " LIMIT :limit OFFSET :offset"
 
 
 def build_music_count_sql(condition: Optional[str]) -> str:

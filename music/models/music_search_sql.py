@@ -23,7 +23,9 @@ class MusicSearchSqlModel(Base):
     user_id = Column(String(64), nullable=False, comment="用户ID")
     keyword = Column(String(500), nullable=False, comment="搜索关键词（命中后直接复用其 sql_condition）")
     model_id = Column(String(64), nullable=True, comment="生成 SQL 使用的大模型ID")
-    sql_condition = Column(Text, nullable=False, comment="大模型生成的 WHERE 条件")
+    sql_condition = Column(Text, nullable=False, comment="大模型生成的 WHERE 条件（执行时由 music_sql_builder 拼装）")
+    full_sql = Column(Text, nullable=True,
+                      comment="写缓存时拼装出的完整 SQL（SELECT/JOIN/WHERE/ORDER，不含 LIMIT，分页由服务端追加）")
     search_keyword = Column(String(255), nullable=True, comment="大模型提取的关键词")
     search_type = Column(String(32), nullable=True, comment="大模型判定的搜索类型")
     explanation = Column(String(500), nullable=True, comment="大模型给出的意图说明")

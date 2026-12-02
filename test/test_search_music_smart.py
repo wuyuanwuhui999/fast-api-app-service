@@ -112,7 +112,7 @@ def cache_rows(keyword: str, user_id: str):
         db = SessionLocal()
         try:
             rows = db.execute(text(
-                "select id, keyword, sql_condition, model_id from music_search_sql "
+                "select id, keyword, sql_condition, full_sql, model_id from music_search_sql "
                 "where keyword = :keyword and user_id = :user_id"
             ), {"keyword": keyword, "user_id": user_id}).mappings().all()
             return [dict(r) for r in rows]
@@ -186,8 +186,14 @@ def run() -> int:
     if rows_after_first is not None:
         check("缓存表里已有该关键词的 SQL", len(rows_after_first) == 1, f"行数={len(rows_after_first)}")
         if rows_after_first:
-            check("sql_condition 非空", bool((rows_after_first[0].get("sql_condition") or "").strip()),
-                  (rows_after_first[0].get("sql_condition") or "")[:70])
+            row = rows_after_first[0]
+            check("sql_condition 非空（WHERE 条件）", bool((row.get("sql_condition") or "").strip()),
+                  (row.get("sql_condition") or "")[:70])
+            full_sql = (row.get("full_sql") or "").strip()
+            check("full_sql 非空（完整 SQL 也落库）", bool(full_sql), full_sql.splitlines()[0][:60] if full_sql else "")
+            check("full_sql 含 SELECT/FROM/WHERE/ORDER BY",
+                  all(k in full_sql for k in ("SELECT", "FROM music", "WHERE", "ORDER BY")))
+            check("full_sql 不含 LIMIT（分页由服务端追加）", "LIMIT" not in full_sql.upper())
 
     # ---- 4. 智能模式：再次请求同一关键词（命中缓存）----
     print("\n4) 智能模式再次请求同一 keyword（应命中缓存）")

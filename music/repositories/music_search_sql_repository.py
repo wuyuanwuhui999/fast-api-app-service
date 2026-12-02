@@ -28,7 +28,7 @@ class MusicSearchSqlRepository:
 
     def upsert(self, keyword: str, user_id: str, model_id: Optional[str], sql_condition: str,
                search_keyword: Optional[str] = None, search_type: Optional[str] = None,
-               explanation: Optional[str] = None) -> bool:
+               explanation: Optional[str] = None, full_sql: Optional[str] = None) -> bool:
         """写入/覆盖缓存（同一 keyword + userId 只保留一条）"""
         try:
             from music.models.music_search_sql import MusicSearchSqlModel
@@ -40,6 +40,7 @@ class MusicSearchSqlRepository:
                     keyword=keyword[:500],
                     model_id=model_id,
                     sql_condition=sql_condition,
+                    full_sql=full_sql,
                     search_keyword=(search_keyword or "")[:255],
                     search_type=(search_type or "")[:32],
                     explanation=(explanation or "")[:500],
@@ -50,6 +51,7 @@ class MusicSearchSqlRepository:
             else:
                 row.model_id = model_id
                 row.sql_condition = sql_condition
+                row.full_sql = full_sql
                 row.search_keyword = (search_keyword or "")[:255]
                 row.search_type = (search_type or "")[:32]
                 row.explanation = (explanation or "")[:500]

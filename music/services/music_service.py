@@ -732,6 +732,17 @@ class MusicService:
             if cached is not None:
                 ok, reason = validate_sql_condition(cached.sql_condition)
                 if ok:
+                    if not (cached.full_sql or "").strip():
+                        # 兼容存量的老缓存行：补一份完整 SQL，便于查看/审计
+                        from common.services.music_sql_builder import build_music_base_sql
+                        self.search_sql_repository.upsert(
+                            keyword=cache_key, user_id=user_id, model_id=cached.model_id,
+                            sql_condition=cached.sql_condition,
+                            search_keyword=cached.search_keyword, search_type=cached.search_type,
+                            explanation=cached.explanation,
+                            full_sql=build_music_base_sql(cached.sql_condition),
+                        )
+                        cached = self.search_sql_repository.get_by_keyword(cache_key, user_id)
                     try:
                         music_list, total = self.music_repository.search_music_by_condition(
                             condition=cached.sql_condition, keyword=keyword, user_id=user_id,
@@ -774,6 +785,10 @@ class MusicService:
                                            msg=f"智能搜索生成的查询条件不合法（{reason}），已使用普通搜索")
 
             # ---- 4. 存表（按 keyword + user_id 唯一）----
+            # sql_condition 存 WHERE 条件（执行时仍由 music_sql_builder 拼装），
+            # full_sql 同时存一份「拼装后的完整 SQL（不含 LIMIT）」，方便直接看库里的最终语句
+            from common.services.music_sql_builder import build_music_base_sql
+            full_sql = build_music_base_sql(condition)
             self.search_sql_repository.upsert(
                 keyword=cache_key,
                 user_id=user_id,
@@ -782,6 +797,7 @@ class MusicService:
                 search_keyword=intent.get("search_keyword"),
                 search_type=intent.get("search_type"),
                 explanation=intent.get("explanation"),
+                full_sql=full_sql,
             )
 
             # ---- 5. 分页执行（LIMIT/OFFSET 加在 SQL 外层）----
