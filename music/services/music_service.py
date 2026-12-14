@@ -13,7 +13,7 @@ from music.schemas.music_query_schema import MusicQuerySchema
 from music.schemas.music_record_schema import InsertMusicRecordSchema
 from music.schemas.music_schema import MusicQueryParams
 from music.repositories.music_user_vip_repository import MusicUserVipRepository
-from music.utils.vip_mask import mask_music_list, has_any_vip_song
+from music.utils.vip_mask import mask_music_list, mask_music_dict, has_any_vip_song
 
 
 class MusicService:
@@ -27,6 +27,42 @@ class MusicService:
         self.search_sql_repository = MusicSearchSqlRepository(db)
         self.model_config_repository = ModelConfigRepository(db)
         self.vip_repository = MusicUserVipRepository(db)
+
+    # ---------- 播放地址下发规则 ----------
+    @staticmethod
+    def _strip_play_url(music_list: Any) -> Any:
+        """分类列表 / 搜索列表不返回播放地址（local_play_url / play_url）。
+
+        播放地址统一由 getMusicDetail（按歌曲 id + 会员身份）下发，避免列表接口批量带出完整地址。
+        """
+        if not isinstance(music_list, list):
+            return music_list
+        for item in music_list:
+            if isinstance(item, dict):
+                item.pop("local_play_url", None)
+                item.pop("play_url", None)
+        return music_list
+
+    async def get_music_detail(self, music_id: int, user_id: str) -> ResultEntity:
+        """按歌曲 id 查询歌曲详情：返回播放地址（会员 -> local_play_url；非会员 + 会员歌曲 -> local_preview_url）。"""
+        detail = self.music_repository.get_music_detail(music_id, user_id)
+        if detail is None:
+            return ResultUtil.fail(None, "歌曲不存在")
+
+        need_vip = 0
+        try:
+            need_vip = int(detail.get("need_vip") or 0)
+        except (TypeError, ValueError):
+            need_vip = 0
+        if need_vip == 1:
+            try:
+                is_vip = self.vip_repository.is_vip(user_id)
+            except Exception as e:
+                logger.warning(f"会员状态查询失败，按非会员屏蔽播放地址: {str(e)}")
+                is_vip = False
+            if not is_vip:
+                mask_music_dict(detail, False)
+        return ResultUtil.success(data=detail)
 
     # ---------- 会员播放地址屏蔽 ----------
     def _mask_vip(self, music_list: Any, user_id: Optional[str]) -> Any:
@@ -167,7 +203,7 @@ class MusicService:
             )
 
             # 使用 ResultUtil 返回数据（自动转换驼峰）
-            return ResultUtil.success(data=self._mask_vip(music_list, user_id), total=total)
+            return ResultUtil.success(data=self._strip_play_url(self._mask_vip(music_list, user_id)), total=total)
 
         except Exception as e:
             logger.error(f"获取分类音乐列表失败: {str(e)}", exc_info=True)
@@ -725,7 +761,7 @@ class MusicService:
             page_num=page_num,
             page_size=page_size
         )
-        return ResultUtil.success(data=self._mask_vip(music_list, user_id), total=total, msg=msg)
+        return ResultUtil.success(data=self._strip_play_url(self._mask_vip(music_list, user_id)), total=total, msg=msg)
 
     async def _smart_search(
         self,
@@ -773,7 +809,7 @@ class MusicService:
                             page_num=page_num, page_size=page_size
                         )
                         logger.info(f"[SmartSearch] 命中关键词缓存: keyword={cache_key}, user_id={user_id}")
-                        return ResultUtil.success(data=self._mask_vip(music_list, user_id), total=total,
+                        return ResultUtil.success(data=self._strip_play_url(self._mask_vip(music_list, user_id)), total=total,
                                                   msg="智能搜索：复用已保存的查询条件")
                     except Exception as e:
                         logger.warning(f"[SmartSearch] 缓存 SQL 执行失败，删除缓存后重新生成: {str(e)}")
@@ -837,7 +873,7 @@ class MusicService:
                                            msg="智能搜索执行失败，已使用普通搜索")
 
             logger.info(f"[SmartSearch] 生成并执行成功: keyword={cache_key}, total={total}")
-            return ResultUtil.success(data=self._mask_vip(music_list, user_id), total=total, msg="智能搜索：已生成查询条件")
+            return ResultUtil.success(data=self._strip_play_url(self._mask_vip(music_list, user_id)), total=total, msg="智能搜索：已生成查询条件")
 
         except Exception as e:
             logger.error(f"[SmartSearch] 智能搜索异常，降级普通搜索: {str(e)}", exc_info=True)

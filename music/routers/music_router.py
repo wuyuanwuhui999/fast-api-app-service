@@ -704,3 +704,34 @@ async def insert_music_favorite(
         music_id=musicId,
         favorite_ids=favoriteIds
     )
+
+
+@router.get("/getMusicDetail", response_model=ResultEntity)
+async def get_music_detail(
+    musicId: int = Query(..., description="音乐ID"),
+    current_user_id: str = Depends(get_user_id_from_header),
+    music_service: MusicService = Depends()
+) -> ResultEntity:
+    """
+    按歌曲 id 查询歌曲详情（播放页用）
+
+    分类列表 / 搜索接口不再返回播放地址（localPlayUrl / playUrl），播放地址统一由本接口下发：
+
+    - 歌曲 need_vip=0（免费）：返 localPlayUrl（完整播放地址）
+    - 歌曲 need_vip=1 且当前用户是有效会员（music_user_vip：is_forever=1 或 expire_time > now()）：
+      返 localPlayUrl（完整播放地址）
+    - 歌曲 need_vip=1 且当前用户不是会员：localPlayUrl 用 localPreviewUrl（试听地址）返回，
+      并带 isPreview=true（试听地址为空时返回 null，不下发完整地址）
+
+    Args:
+        musicId: 音乐ID（Query 参数）
+        current_user_id: 当前登录用户ID（由网关透传）
+        music_service: 音乐服务实例
+
+    Returns:
+        ResultEntity: 歌曲详情（含 duration / needVip / isPreview / isLike）
+    """
+    return await music_service.get_music_detail(
+        music_id=musicId,
+        user_id=current_user_id
+    )

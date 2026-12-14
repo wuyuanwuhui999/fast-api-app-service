@@ -93,6 +93,9 @@ class MusicRepository:
                 "update_time": music_obj.update_time,
                 "label": music_obj.label,
                 "lyrics": music_obj.lyrics,
+                "need_vip": music_obj.need_vip,
+                "duration": music_obj.duration,
+                "local_preview_url": music_obj.local_preview_url,
                 "is_like": is_like,  # 点赞状态：1-已点赞，0-未点赞
                 "times": 0  # 播放次数，暂未实现
             }
@@ -830,6 +833,26 @@ class MusicRepository:
                     "duration": music_obj.duration,
                     "local_preview_url": music_obj.local_preview_url,
         }
+    def get_music_detail(self, music_id: int, user_id: str) -> Optional[Dict[str, Any]]:
+        """按歌曲 id 查询歌曲详情（含当前用户点赞状态）。
+
+        播放地址不在列表里下发，统一由详情接口返回，服务层再按会员身份做掩码
+        （need_vip=1 且非会员 -> local_play_url 换成 local_preview_url）。
+        """
+        try:
+            music_obj = self.db.query(MusicModel).filter(MusicModel.id == music_id).first()
+            if music_obj is None:
+                return None
+            detail = self._music_to_dict(music_obj)
+            detail["is_like"] = 1 if self.db.query(MusicLikeModel).filter(
+                MusicLikeModel.music_id == music_id,
+                MusicLikeModel.user_id == user_id
+            ).first() else 0
+            return detail
+        except Exception as e:
+            logger.error(f"查询歌曲详情失败: {str(e)}", exc_info=True)
+            return None
+
     def insert_music_record(
         self,
         music_id: int,
