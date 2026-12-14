@@ -735,3 +735,28 @@ async def get_music_detail(
         music_id=musicId,
         user_id=current_user_id
     )
+
+
+@router.get("/getUserVipInfo", response_model=ResultEntity)
+async def get_user_vip_info(
+    current_user_id: str = Depends(get_user_id_from_header),
+    music_service: MusicService = Depends()
+) -> ResultEntity:
+    """
+    查询当前用户最近一次会员情况（套餐 / 到期时间 / 是否会员 / 是否过期）
+
+    前端展示「是否会员、是否已过期、会员过期时间、过期多少天」都用这个接口：
+
+    - isVip：是否为有效会员（isForever=1 或 expireTime > 当前时间）
+    - isExpired：会员是否已过期（有过会员记录但 expireTime 已过）
+    - expireTime：会员到期时间（yyyy-MM-dd HH:mm:ss；永久会员为 9999-12-31 23:59:59）
+    - packageId / packageName：最近一次购买的套餐
+    - 过期多少天由前端按 expireTime 与当前时间计算（服务端不返回天数）
+
+    没有会员记录时：isVip=false, isExpired=false，其余字段为 null。
+
+    Returns:
+        ResultEntity: {isVip, isExpired, isForever, vipLevel, startTime, expireTime,
+                       packageId, packageName, lastOrderNo}
+    """
+    return await music_service.get_user_vip_info(user_id=current_user_id)

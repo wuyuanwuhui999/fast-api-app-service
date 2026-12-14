@@ -43,6 +43,28 @@ class MusicService:
                 item.pop("play_url", None)
         return music_list
 
+    async def get_user_vip_info(self, user_id: str) -> ResultEntity:
+        """查询当前用户最近一次会员情况（套餐 / 到期时间 / 是否有效 / 是否已过期）。
+
+        - 无记录：isVip=false, isExpired=false，其余字段为 null
+        - 有效会员：isVip=true, isExpired=false（isForever=1 时 expireTime 为 9999-12-31 23:59:59）
+        - 已过期：isVip=false, isExpired=true, expireTime 为过期时间（过期多少天由前端按 expireTime 计算）
+        """
+        info = self.vip_repository.get_vip_info(user_id)
+        if info is None:
+            info = {
+                "is_vip": False,
+                "is_expired": False,
+                "is_forever": 0,
+                "vip_level": None,
+                "start_time": None,
+                "expire_time": None,
+                "package_id": None,
+                "package_name": None,
+                "last_order_no": None,
+            }
+        return ResultUtil.success(data=info)
+
     async def get_music_detail(self, music_id: int, user_id: str) -> ResultEntity:
         """按歌曲 id 查询歌曲详情：返回播放地址（会员 -> local_play_url；非会员 + 会员歌曲 -> local_preview_url）。"""
         detail = self.music_repository.get_music_detail(music_id, user_id)
