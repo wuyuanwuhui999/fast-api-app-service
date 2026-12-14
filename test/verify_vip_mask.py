@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""music 会员播放地址屏蔽（方案A）端到端验证\n\n跑法：cd fast-api-app-service && .venv/bin/python test/verify_vip_mask.py\n会临时改 music id=2 的 need_vip/local_preview_url 并插 music_user_vip 行，跑完自动还原。\n（脚本式回归校验，不是框架化测试套件）
-#   1) 非会员 + need_vip=1  -> localPlayUrl 换成试听地址, isPreview=true, needVip=1
-#   2) 会员（expire_time 未来） -> localPlayUrl 是完整地址, 无 isPreview
-#   3) 会员（expire_time 已过期） -> 重新屏蔽
-#   4) 会员 is_forever=1（expire_time 过去）-> 仍算会员, 返回完整地址
-#   5) 非会员 + need_vip=0（免费歌）-> 原样返回完整地址
-#   数据：临时改 music id=2 的 need_vip/local_preview_url、临时插 music_user_vip，跑完全部还原
+"""music 会员播放地址屏蔽（方案A）端到端验证。
+
+跑法：cd fast-api-app-service && .venv/bin/python test/verify_vip_mask.py
+会临时改 music id=2 的 need_vip/local_preview_url 并插 music_user_vip 行，跑完自动还原。
+
+  1) 非会员 + need_vip=1 -> localPlayUrl 换成试听地址, isPreview=true, needVip=1
+  2) 会员（expire_time 未来） -> localPlayUrl 是完整地址, 无 isPreview
+  3) 会员（expire_time 已过期） -> 重新屏蔽
+  4) 会员 is_forever=1（expire_time 过去） -> 仍算会员, 返回完整地址
+  5) 非会员 + need_vip=0（免费歌） -> 原样返回完整地址
+（脚本式回归校验，不是框架化测试套件）
+"""
 import hashlib
 import sys
 import uuid
