@@ -79,6 +79,9 @@ def build_music_select_sql(condition: Optional[str], limit_only: bool = True) ->
         SELECT DISTINCT
             music.id, music.song_name AS songName, music.author_name AS authorName,
             music.album_name AS albumName, music.cover, music.play_url AS playUrl, music.label,
+            music.duration AS duration, music.need_vip AS need_vip,
+            music.local_play_url AS local_play_url,
+            music.local_preview_url AS local_preview_url,
             (CASE WHEN ml.music_id IS NOT NULL THEN 1 ELSE 0 END) AS is_like,
             (CASE WHEN mfd.id IS NOT NULL THEN 1 ELSE 0 END) AS is_favorite,
             music.create_time AS createTime,

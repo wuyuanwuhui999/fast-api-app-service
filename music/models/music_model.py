@@ -33,14 +33,19 @@ class MusicModel(Base):
     audio_group_id = Column(Integer, nullable=True, comment="专辑id")
     cover = Column(String(255), nullable=True, comment="歌曲图片")
     play_url = Column(String(255), nullable=True, comment="网络播放地址")
-    local_play_url = Column(String(255), nullable=True, comment="本地播放地址")
+    local_play_url = Column(String(255), nullable=True, comment="本地播放地址（完整播放地址）")
     source_name = Column(String(255), nullable=True, comment="播放源")
     source_url = Column(String(1000), nullable=True, comment="播放地址")
     create_time = Column(DateTime, nullable=True, server_default=func.now(), comment="创建时间")
     update_time = Column(DateTime, nullable=True, onupdate=func.now(), comment="更新时间")
     label = Column(String(255), nullable=True, comment="标签")
     lyrics = Column(Text, nullable=True, comment="歌词")
-    permission = Column(Integer, nullable=True, comment="播放权限")
+    need_vip = Column(Integer, nullable=False, default=0, server_default="0",
+                      comment="是否需要会员：1=会员专享 0=免费")
+    duration = Column(Integer, nullable=False, default=0, server_default="0",
+                      comment="歌曲总时长（秒）")
+    local_preview_url = Column(String(255), nullable=True,
+                               comment="本地试听地址（非会员播放这个）")
 
     def __repr__(self):
         return f"<Music(id={self.id}, song_name={self.song_name})>"

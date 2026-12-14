@@ -54,7 +54,8 @@ class AgentService:
     """Agent服务业务逻辑层"""
 
     # <music> 标签内的字段（与音乐模块接口返回的音乐对象同名，前端可复用同一类型）
-    MUSIC_TAG_FIELDS = ("id", "songName", "authorName", "albumName", "cover", "playUrl", "label", "isLike", "isFavorite")
+    MUSIC_TAG_FIELDS = ("id", "songName", "authorName", "albumName", "cover", "playUrl", "label", "isLike", "isFavorite",
+                        "duration", "needVip", "isPreview")
 
     # 无法提取查询 SQL、也没有匹配到工具时的统一回复
     APOLOGY_TEXT = "抱歉，我只能回答与音乐相关的问题。请尝试询问关于歌曲、歌手、专辑或音乐标签的问题。"
@@ -449,7 +450,18 @@ class AgentService:
         if not music_list:
             return ""
 
-        items = [{field: music.get(field) for field in self.MUSIC_TAG_FIELDS} for music in music_list]
+        def _need_vip(m: Dict[str, Any]) -> int:
+            raw = m.get("needVip", m.get("need_vip"))
+            try:
+                return 1 if int(raw or 0) == 1 else 0
+            except (TypeError, ValueError):
+                return 0
+
+        items = []
+        for music in music_list:
+            item = {field: music.get(field) for field in self.MUSIC_TAG_FIELDS}
+            item["needVip"] = _need_vip(music)
+            items.append(item)
 
         try:
             tag = "<music>" + json.dumps(items, ensure_ascii=False) + "</music>"

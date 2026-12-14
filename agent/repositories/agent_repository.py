@@ -140,8 +140,33 @@ class AgentRepository:
             logger.info(f"[execute_music_query] condition={sql_condition} | keyword={keyword} | user_id={user_id}")
 
             result = self.db.execute(text(full_sql), params)
-            rows = result.mappings().all()
-            return [dict(row) for row in rows]
+            rows = [dict(row) for row in result.mappings().all()]
+            if not rows:
+                return rows
+
+            # 非会员：会员专享歌曲不下发完整播放地址（playUrl / localPlayUrl 都换成试听地址）
+            try:
+                from music.repositories.music_user_vip_repository import MusicUserVipRepository
+                from music.utils.vip_mask import mask_music_list
+                if not any(int(r.get("need_vip") or 0) == 1 for r in rows):
+                    return rows
+                if MusicUserVipRepository(self.db).is_vip(user_id):
+                    return rows
+                preview_by_id = {r.get("id"): r.get("local_preview_url") for r in rows}
+                mask_music_list(rows, False)
+                for r in rows:
+                    if int(r.get("need_vip") or 0) == 1:
+                        preview = preview_by_id.get(r.get("id"))
+                        r["playUrl"] = preview if preview else None
+                        r["isPreview"] = True
+            except Exception as e:
+                logger.warning(f"agent 结果 VIP 屏蔽失败，按非会员处理: {str(e)}")
+                for r in rows:
+                    if int(r.get("need_vip") or 0) == 1:
+                        r["playUrl"] = None
+                        r["local_play_url"] = None
+                        r["isPreview"] = True
+            return rows
         except Exception as e:
             logger.error(f"音乐查询失败: {str(e)}", exc_info=True)
             return []

@@ -12,6 +12,8 @@ from music.schemas.music_favorite_schema import FavoriteDirectoryUpdateSchema
 from music.schemas.music_query_schema import MusicQuerySchema
 from music.schemas.music_record_schema import InsertMusicRecordSchema
 from music.schemas.music_schema import MusicQueryParams
+from music.repositories.music_user_vip_repository import MusicUserVipRepository
+from music.utils.vip_mask import mask_music_list, has_any_vip_song
 
 
 class MusicService:
@@ -24,6 +26,28 @@ class MusicService:
         from common.repositories.model_config_repository import ModelConfigRepository
         self.search_sql_repository = MusicSearchSqlRepository(db)
         self.model_config_repository = ModelConfigRepository(db)
+        self.vip_repository = MusicUserVipRepository(db)
+
+    # ---------- 会员播放地址屏蔽 ----------
+    def _mask_vip(self, music_list: Any, user_id: Optional[str]) -> Any:
+        """非会员：会员专享歌曲的 local_play_url 换成试听地址（完整地址不下发）。
+
+        - 列表里没有 need_vip=1 的歌时直接返回，不查会员表（绝大多数请求零额外开销）
+        - 会员用户直接返回
+        - 规则见 music/utils/vip_mask.py
+        """
+        if not music_list:
+            return music_list
+        if not has_any_vip_song(music_list if isinstance(music_list, list) else [music_list]):
+            return music_list
+        try:
+            is_vip = self.vip_repository.is_vip(user_id)
+        except Exception as e:  # 会员校验异常时按非会员处理，避免泄露完整地址
+            logger.warning(f"会员状态查询失败，按非会员屏蔽播放地址: {str(e)}")
+            is_vip = False
+        if is_vip:
+            return music_list
+        return mask_music_list(music_list, False)
 
     async def get_keyword_music(
             self,
@@ -48,7 +72,7 @@ class MusicService:
                 return ResultUtil.fail(msg="暂无推荐音乐", data=None)
 
             # 使用 ResultUtil 返回数据（自动转换驼峰）
-            return ResultUtil.success(data=music_data)
+            return ResultUtil.success(data=self._mask_vip(music_data, user_id))
 
         except Exception as e:
             logger.error(f"获取推荐音乐失败: {str(e)}", exc_info=True)
@@ -77,7 +101,7 @@ class MusicService:
                 author_id=author_id,
                 user_id=user_id
             )
-            return ResultUtil.success(data=music_list, total=len(music_list))
+            return ResultUtil.success(data=self._mask_vip(music_list, user_id), total=len(music_list))
 
         except Exception as e:
             logger.error(f"猜你喜欢查询失败: {str(e)}", exc_info=True)
@@ -143,7 +167,7 @@ class MusicService:
             )
 
             # 使用 ResultUtil 返回数据（自动转换驼峰）
-            return ResultUtil.success(data=music_list, total=total)
+            return ResultUtil.success(data=self._mask_vip(music_list, user_id), total=total)
 
         except Exception as e:
             logger.error(f"获取分类音乐列表失败: {str(e)}", exc_info=True)
@@ -237,7 +261,7 @@ class MusicService:
             )
 
             # 使用 ResultUtil 返回数据（自动转换驼峰）
-            return ResultUtil.success(data=music_list, total=total)
+            return ResultUtil.success(data=self._mask_vip(music_list, user_id), total=total)
 
         except Exception as e:
             logger.error(f"获取歌手音乐列表失败: {str(e)}", exc_info=True)
@@ -407,7 +431,7 @@ class MusicService:
             )
 
             # 使用 ResultUtil 返回数据（自动转换驼峰）
-            return ResultUtil.success(data=music_list, total=total)
+            return ResultUtil.success(data=self._mask_vip(music_list, user_id), total=total)
 
         except Exception as e:
             logger.error(f"获取音乐播放记录失败: {str(e)}", exc_info=True)
@@ -623,7 +647,7 @@ class MusicService:
             )
 
             # 使用 ResultUtil 返回数据（自动转换驼峰）
-            return ResultUtil.success(data=music_list, total=total)
+            return ResultUtil.success(data=self._mask_vip(music_list, user_id), total=total)
 
         except Exception as e:
             logger.error(f"获取用户收藏音乐列表失败: {str(e)}", exc_info=True)
@@ -701,7 +725,7 @@ class MusicService:
             page_num=page_num,
             page_size=page_size
         )
-        return ResultUtil.success(data=music_list, total=total, msg=msg)
+        return ResultUtil.success(data=self._mask_vip(music_list, user_id), total=total, msg=msg)
 
     async def _smart_search(
         self,
@@ -749,7 +773,7 @@ class MusicService:
                             page_num=page_num, page_size=page_size
                         )
                         logger.info(f"[SmartSearch] 命中关键词缓存: keyword={cache_key}, user_id={user_id}")
-                        return ResultUtil.success(data=music_list, total=total,
+                        return ResultUtil.success(data=self._mask_vip(music_list, user_id), total=total,
                                                   msg="智能搜索：复用已保存的查询条件")
                     except Exception as e:
                         logger.warning(f"[SmartSearch] 缓存 SQL 执行失败，删除缓存后重新生成: {str(e)}")
@@ -813,7 +837,7 @@ class MusicService:
                                            msg="智能搜索执行失败，已使用普通搜索")
 
             logger.info(f"[SmartSearch] 生成并执行成功: keyword={cache_key}, total={total}")
-            return ResultUtil.success(data=music_list, total=total, msg="智能搜索：已生成查询条件")
+            return ResultUtil.success(data=self._mask_vip(music_list, user_id), total=total, msg="智能搜索：已生成查询条件")
 
         except Exception as e:
             logger.error(f"[SmartSearch] 智能搜索异常，降级普通搜索: {str(e)}", exc_info=True)
@@ -876,7 +900,7 @@ class MusicService:
             )
 
             # 使用 ResultUtil 返回数据（自动转换驼峰）
-            return ResultUtil.success(data=music_list, total=total)
+            return ResultUtil.success(data=self._mask_vip(music_list, user_id), total=total)
 
         except Exception as e:
             logger.error(f"多条件查询音乐失败: {str(e)}", exc_info=True)
@@ -1070,7 +1094,7 @@ class MusicService:
                 page_size=page_size
             )
 
-            return ResultUtil.success(data=music_list, total=total)
+            return ResultUtil.success(data=self._mask_vip(music_list, user_id), total=total)
 
         except Exception as e:
             logger.error(f"获取收藏夹音乐列表失败: {str(e)}", exc_info=True)

@@ -382,7 +382,9 @@ class MusicRepository:
                     "update_time": music_obj.update_time,
                     "label": music_obj.label,
                     "lyrics": music_obj.lyrics,
-                    "permission": music_obj.permission,
+            "need_vip": music_obj.need_vip,
+            "duration": music_obj.duration,
+            "local_preview_url": music_obj.local_preview_url,
                     "is_like": is_like,  # 点赞状态：1-已点赞，0-未点赞
                     "times": 0  # 播放次数，暂未实现
                 }
@@ -500,7 +502,9 @@ class MusicRepository:
                     "update_time": music_obj.update_time,
                     "label": music_obj.label,
                     "lyrics": music_obj.lyrics,
-                    "permission": music_obj.permission,
+            "need_vip": music_obj.need_vip,
+            "duration": music_obj.duration,
+            "local_preview_url": music_obj.local_preview_url,
                     "is_like": is_like,
                     "times": 0
                 })
@@ -822,7 +826,9 @@ class MusicRepository:
             "update_time": music_obj.update_time,
             "label": music_obj.label,
             "lyrics": music_obj.lyrics,
-            "permission": music_obj.permission,
+            "need_vip": music_obj.need_vip,
+                    "duration": music_obj.duration,
+                    "local_preview_url": music_obj.local_preview_url,
         }
     def insert_music_record(
         self,
