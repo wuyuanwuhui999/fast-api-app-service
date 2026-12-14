@@ -27,6 +27,8 @@ class MusicService:
         self.search_sql_repository = MusicSearchSqlRepository(db)
         self.model_config_repository = ModelConfigRepository(db)
         self.vip_repository = MusicUserVipRepository(db)
+        from music.repositories.music_vip_package_repository import MusicVipPackageRepository
+        self.vip_package_repository = MusicVipPackageRepository(db)
 
     # ---------- 播放地址下发规则 ----------
     @staticmethod
@@ -42,6 +44,14 @@ class MusicService:
                 item.pop("local_play_url", None)
                 item.pop("play_url", None)
         return music_list
+
+    async def get_vip_package_list(self) -> ResultEntity:
+        """查询会员套餐列表（music_vip_package，只返回上架 status=1 的，按 sort 升序）。
+
+        benefit 是 JSON 数组字符串，仓储层已解析成数组返回。
+        """
+        packages = self.vip_package_repository.get_vip_package_list()
+        return ResultUtil.success(data=packages, total=len(packages))
 
     async def get_user_vip_info(self, user_id: str) -> ResultEntity:
         """查询当前用户最近一次会员情况（套餐 / 到期时间 / 是否有效 / 是否已过期）。

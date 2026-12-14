@@ -760,3 +760,22 @@ async def get_user_vip_info(
                        packageId, packageName, lastOrderNo}
     """
     return await music_service.get_user_vip_info(user_id=current_user_id)
+
+
+@router.get("/getVipPackageList", response_model=ResultEntity)
+async def get_vip_package_list(
+    music_service: MusicService = Depends()
+) -> ResultEntity:
+    """
+    查询会员套餐列表（月度套餐 / 季度套餐 / 年度套餐…）
+
+    只返回上架（status=1）的套餐，按 sort 升序、id 升序。
+    不依赖用户身份（无需 X-User-Id）。
+
+    返回字段：id、name、packageType（duration/forever）、price、originalPrice（划线价）、
+    durationDays、description、benefit（权益说明，数组）、isRecommend、sort、status
+
+    Returns:
+        ResultEntity: 套餐列表（total=条数）
+    """
+    return await music_service.get_vip_package_list()
