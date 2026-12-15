@@ -12,6 +12,7 @@
 （脚本式回归校验，不是框架化测试套件）
 """
 import hashlib
+import os
 import sys
 import uuid
 from datetime import datetime, timedelta
@@ -63,6 +64,16 @@ def find(resp, music_id):
     return None
 
 
+DETAIL_BASE = os.getenv("DETAIL_BASE_URL", "http://127.0.0.1:4002")
+
+
+def detail(user_id, music_id=2):
+    """播放地址只在详情接口下发（列表/搜索不返回 localPlayUrl / playUrl）。"""
+    r = requests.get(f"{DETAIL_BASE}/service/music/getMusicDetail",
+                     params={"musicId": music_id}, headers={"X-User-Id": user_id}, timeout=30)
+    return (r.json() or {}).get("data") or {}
+
+
 db = SessionLocal()
 try:
     user, token = login()
@@ -75,7 +86,10 @@ try:
     orig = dict(song)
     ck("测试歌曲存在且有完整播放地址", bool(orig["local_play_url"]), f"id={TEST_SONG_ID} kw={kw}")
 
-    # 清理可能残留的会员记录
+    # 快照该用户原来的会员记录（跑完还原，不能把真实数据删了）
+    orig_vip = db.execute(text(
+        "select vip_level, start_time, expire_time, is_forever, last_package_id, last_order_no "
+        "from music_user_vip where user_id=:u"), {"u": user_id}).mappings().first()
     db.execute(text("delete from music_user_vip where user_id=:u"), {"u": user_id})
     db.commit()
 
@@ -99,7 +113,8 @@ try:
     ck("非会员: 列表能拿到该歌", m is not None)
     if m:
         ck("非会员: needVip=1 字段返回", m.get("needVip") == 1, m.get("needVip"))
-        ck("非会员: localPlayUrl 被换成试听地址", m.get("localPlayUrl") == PREVIEW, m.get("localPlayUrl"))
+        ck("非会员: localPlayUrl 为 null（B 方案）", m.get("localPlayUrl") is None, m.get("localPlayUrl"))
+        ck("非会员: localPreviewUrl 为试听地址", m.get("localPreviewUrl") == PREVIEW, m.get("localPreviewUrl"))
         ck("非会员: 完整地址没有下发", orig["local_play_url"] not in str(m.get("localPlayUrl")))
         ck("非会员: isPreview=true", m.get("isPreview") is True, m.get("isPreview"))
         ck("duration 字段返回（默认 0 也可读）", "duration" in m, m.get("duration"))
@@ -114,34 +129,42 @@ try:
 
     # ---------- 2) 会员（未过期） ----------
     set_vip(+24)
-    m = find(search(token, kw), TEST_SONG_ID)
-    ck("会员: localPlayUrl 是完整地址", m is not None and m.get("localPlayUrl") == orig["local_play_url"])
-    ck("会员: 不带 isPreview", m is not None and not m.get("isPreview"), None if m is None else m.get("isPreview"))
-    ck("会员: needVip 仍如实返回", m is not None and m.get("needVip") == 1)
+    m = detail(user_id)
+    ck("会员: localPlayUrl 是完整地址", m.get("localPlayUrl") == orig["local_play_url"], m.get("localPlayUrl"))
+    ck("会员: 不带 isPreview", not m.get("isPreview"), m.get("isPreview"))
+    ck("会员: needVip 仍如实返回", m.get("needVip") == 1)
 
     # ---------- 3) 会员但已过期 ----------
     set_vip(-24)
-    m = find(search(token, kw), TEST_SONG_ID)
-    ck("会员已过期: 重新被屏蔽成试听地址", m is not None and m.get("localPlayUrl") == PREVIEW, m and m.get("localPlayUrl"))
+    m = detail(user_id)
+    ck("会员已过期: localPlayUrl 又是 null", m.get("localPlayUrl") is None, m.get("localPlayUrl"))
 
     # ---------- 4) 永久会员（expire_time 在过去也算会员） ----------
     set_vip(-24, is_forever=1)
-    m = find(search(token, kw), TEST_SONG_ID)
-    ck("永久会员(is_forever=1): 返回完整地址", m is not None and m.get("localPlayUrl") == orig["local_play_url"])
+    m = detail(user_id)
+    ck("永久会员(is_forever=1): 返回完整地址", m.get("localPlayUrl") == orig["local_play_url"], m.get("localPlayUrl"))
 
     # ---------- 5) 免费歌不受影响 ----------
     db.execute(text("delete from music_user_vip where user_id=:u"), {"u": user_id})
     db.commit()
     set_song(0, None)
-    m = find(search(token, kw), TEST_SONG_ID)
-    ck("非会员 + need_vip=0（免费歌）: 原样返回完整地址", m is not None and m.get("localPlayUrl") == orig["local_play_url"])
-    ck("免费歌: needVip=0", m is not None and m.get("needVip") == 0)
+    m = detail(user_id)
+    ck("非会员 + need_vip=0（免费歌）: 原样返回完整地址", m.get("localPlayUrl") == orig["local_play_url"], m.get("localPlayUrl"))
+    ck("免费歌: needVip=0", m.get("needVip") == 0)
 finally:
     # ---------- 还原 ----------
     try:
         db.execute(text("update music set need_vip=:n, local_preview_url=:p where id=:i"),
                    {"n": orig["need_vip"], "p": orig["local_preview_url"], "i": TEST_SONG_ID})
         db.execute(text("delete from music_user_vip where user_id=:u"), {"u": user_id})
+        if orig_vip is not None:
+            db.execute(text(
+                "insert into music_user_vip(user_id, vip_level, start_time, expire_time, is_forever, "
+                "last_package_id, last_order_no, create_time, update_time) "
+                "values (:u, :lvl, :st, :et, :fv, :pkg, :ord, now(), now())"),
+                {"u": user_id, "lvl": orig_vip["vip_level"], "st": orig_vip["start_time"],
+                 "et": orig_vip["expire_time"], "fv": orig_vip["is_forever"],
+                 "pkg": orig_vip["last_package_id"], "ord": orig_vip["last_order_no"]})
         db.commit()
         now = db.execute(text("select need_vip, local_preview_url from music where id=:i"), {"i": TEST_SONG_ID}).mappings().first()
         left = db.execute(text("select count(*) from music_user_vip")).scalar()

@@ -54,8 +54,8 @@ class AgentService:
     """Agent服务业务逻辑层"""
 
     # <music> 标签内的字段（与音乐模块接口返回的音乐对象同名，前端可复用同一类型）
-    MUSIC_TAG_FIELDS = ("id", "songName", "authorName", "albumName", "cover", "playUrl", "label", "isLike", "isFavorite",
-                        "duration", "needVip", "isPreview")
+    MUSIC_TAG_FIELDS = ("id", "songName", "authorName", "albumName", "cover", "localPlayUrl", "localPreviewUrl",
+                        "label", "isLike", "isFavorite", "duration", "needVip", "isPreview")
 
     # 无法提取查询 SQL、也没有匹配到工具时的统一回复
     APOLOGY_TEXT = "抱歉，我只能回答与音乐相关的问题。请尝试询问关于歌曲、歌手、专辑或音乐标签的问题。"
@@ -396,7 +396,7 @@ class AgentService:
             # 与 agent_repository 里实际执行的 SQL 保持一致：SELECT 列表用驼峰别名
             log_tool_sql(
                 sql=(f"SELECT id, song_name AS songName, author_name AS authorName, album_name AS albumName, "
-                     f"cover, play_url AS playUrl, label "
+                     f"cover, label "
                      f"FROM music "
                      f"LEFT JOIN music_like ml ON ml.music_id = music.id AND ml.user_id = :user_id "
                      f"LEFT JOIN music_favorite_list mfl ON mfl.music_id = music.id AND mfl.user_id = :user_id "
@@ -461,6 +461,17 @@ class AgentService:
         for music in music_list:
             item = {field: music.get(field) for field in self.MUSIC_TAG_FIELDS}
             item["needVip"] = _need_vip(music)
+            # 下划线 key 兜底（SQL 结果里是 need_vip / is_like / is_favorite / local_play_url 这类）
+            if item.get("localPlayUrl") is None:
+                item["localPlayUrl"] = music.get("local_play_url")
+            if item.get("localPreviewUrl") is None:
+                item["localPreviewUrl"] = music.get("local_preview_url")
+            if item.get("isLike") is None:
+                item["isLike"] = music.get("is_like")
+            if item.get("isFavorite") is None:
+                item["isFavorite"] = music.get("is_favorite")
+            if item.get("isPreview") is None:
+                item["isPreview"] = music.get("is_preview")
             items.append(item)
 
         try:

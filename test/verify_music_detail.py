@@ -7,6 +7,8 @@
     cd fast-api-app-service && BASE_URL=http://127.0.0.1:3002 .venv/bin/python test/verify_music_detail.py
 
 会临时把 music id=2 设成 need_vip=1 + 写模拟试听地址，跑完还原。
+播放地址规则（B 方案）：会员/免费歌 localPlayUrl=完整地址；非会员+会员歌 localPlayUrl=null（试听地址在 localPreviewUrl）；
+接口任何地方都不返回 playUrl（第三方远程地址）。
 会员用户 = 库里已有 music_user_vip 记录的 f71d6c016fa94cd29f9db53f71ec7b62。
 （脚本式回归校验，不是框架化测试套件）
 """
@@ -53,6 +55,7 @@ try:
     ck("列表不返回 playUrl", all("playUrl" not in m for m in lst))
     ck("列表每条都有 duration", all("duration" in m for m in lst), [m.get("duration") for m in lst][:3])
     ck("列表带 needVip", all("needVip" in m for m in lst))
+    ck("列表带 duration", all("duration" in m for m in lst))
 
     print("2) 普通搜索 searchMusic")
     r = get("searchMusic", {"keyword": kw, "pageNum": 1, "pageSize": 10})
@@ -83,9 +86,20 @@ try:
 
     d = get("getMusicDetail", {"musicId": SONG}, uid=NON_VIP_UID)
     m2 = d.get("data") or {}
-    ck("非会员: localPlayUrl=试听地址", m2.get("localPlayUrl") == PREVIEW, m2.get("localPlayUrl"))
+    ck("非会员: localPlayUrl=null（B 方案）", m2.get("localPlayUrl") is None, m2.get("localPlayUrl"))
+    ck("非会员: localPreviewUrl=试听地址", m2.get("localPreviewUrl") == PREVIEW, m2.get("localPreviewUrl"))
     ck("非会员: isPreview=true", m2.get("isPreview") is True, m2.get("isPreview"))
-    ck("非会员: 完整地址未下发", m.get("localPlayUrl") and m2.get("localPlayUrl") != m.get("localPlayUrl"))
+    ck("非会员: 详情不返回 playUrl", "playUrl" not in m2, sorted(m2.keys()))
+    ck("会员: 详情不返回 playUrl", "playUrl" not in m, sorted(m.keys()))
+
+    # 会员歌但试听地址为空：两地址都为空，前端应提示需要会员并禁用播放
+    mysql(f"update music set local_preview_url=NULL where id={SONG};")
+    d = get("getMusicDetail", {"musicId": SONG}, uid=NON_VIP_UID)
+    m3 = d.get("data") or {}
+    ck("非会员 + 无试听地址: localPlayUrl / localPreviewUrl 都为 null",
+       m3.get("localPlayUrl") is None and m3.get("localPreviewUrl") is None,
+       (m3.get("localPlayUrl"), m3.get("localPreviewUrl")))
+    mysql(f"update music set local_preview_url='{PREVIEW}' where id={SONG};")
 
     # 免费歌：非会员也能拿完整地址
     mysql(f"update music set need_vip=0 where id={SONG};")

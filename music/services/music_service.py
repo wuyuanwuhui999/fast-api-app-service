@@ -76,7 +76,12 @@ class MusicService:
         return ResultUtil.success(data=info)
 
     async def get_music_detail(self, music_id: int, user_id: str) -> ResultEntity:
-        """按歌曲 id 查询歌曲详情：返回播放地址（会员 -> local_play_url；非会员 + 会员歌曲 -> local_preview_url）。"""
+        """按歌曲 id 查询歌曲详情（播放地址规则见 vip_mask）。
+
+        - 会员 / 免费歌 -> local_play_url 是完整本地播放地址
+        - 非会员 + 会员歌 -> local_play_url 置 null（前端用 local_preview_url 播试听并弹购买提示），is_preview=True
+        - play_url（第三方远程地址）不下发
+        """
         detail = self.music_repository.get_music_detail(music_id, user_id)
         if detail is None:
             return ResultUtil.fail(None, "歌曲不存在")
@@ -98,7 +103,7 @@ class MusicService:
 
     # ---------- 会员播放地址屏蔽 ----------
     def _mask_vip(self, music_list: Any, user_id: Optional[str]) -> Any:
-        """非会员：会员专享歌曲的 local_play_url 换成试听地址（完整地址不下发）。
+        """非会员：会员专享歌曲的 local_play_url 置 null（试听地址在 local_preview_url）。
 
         - 列表里没有 need_vip=1 的歌时直接返回，不查会员表（绝大多数请求零额外开销）
         - 会员用户直接返回

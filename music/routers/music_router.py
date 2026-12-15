@@ -715,13 +715,13 @@ async def get_music_detail(
     """
     按歌曲 id 查询歌曲详情（播放页用）
 
-    分类列表 / 搜索接口不再返回播放地址（localPlayUrl / playUrl），播放地址统一由本接口下发：
+    分类列表 / 搜索接口不再返回播放地址，播放地址统一由本接口下发；接口不返回 playUrl（第三方远程地址）：
 
-    - 歌曲 need_vip=0（免费）：返 localPlayUrl（完整播放地址）
+    - 歌曲 need_vip=0（免费）：返 localPlayUrl（本地服务器上的完整播放地址）
     - 歌曲 need_vip=1 且当前用户是有效会员（music_user_vip：is_forever=1 或 expire_time > now()）：
       返 localPlayUrl（完整播放地址）
-    - 歌曲 need_vip=1 且当前用户不是会员：localPlayUrl 用 localPreviewUrl（试听地址）返回，
-      并带 isPreview=true（试听地址为空时返回 null，不下发完整地址）
+    - 歌曲 need_vip=1 且当前用户不是会员：**localPlayUrl 为 null**，isPreview=true，
+      localPreviewUrl 里给试听地址 —— 前端发现 localPlayUrl 为空就播 localPreviewUrl 并提示购买会员
 
     Args:
         musicId: 音乐ID（Query 参数）
