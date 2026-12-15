@@ -524,7 +524,7 @@ async def get_music_author_category(
 
 @router.get("/getFavoriteDirectory", response_model=ResultEntity)
 async def get_favorite_directory(
-    musicId: int = Query(..., description="要检查的音乐ID"),
+    musicId: Optional[int] = Query(None, description="要检查的音乐ID（可不传，不传时 checked 全为 0）"),
     current_user_id: str = Depends(get_user_id_from_header),
     music_service: MusicService = Depends()
 ) -> ResultEntity:
@@ -535,7 +535,7 @@ async def get_favorite_directory(
     检查指定音乐是否在各收藏夹中，获取每个收藏夹的封面图
 
     Args:
-        musicId: 要检查的音乐ID
+        musicId: 要检查的音乐ID（可不传；不传时 checked 全为 0）
         current_user_id: 当前登录用户ID（由网关透传）
         music_service: 音乐服务实例
 

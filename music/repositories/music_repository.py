@@ -1384,7 +1384,7 @@ class MusicRepository:
     def get_favorite_directory_list(
         self,
         user_id: str,
-        music_id: int
+        music_id: Optional[int] = None
     ) -> List[MusicFavoriteDirectorySchema]:
         """
         获取用户的所有音乐收藏夹列表

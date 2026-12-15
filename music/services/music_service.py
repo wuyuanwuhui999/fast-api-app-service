@@ -1003,14 +1003,14 @@ class MusicService:
     async def get_favorite_directory_list(
         self,
         user_id: str,
-        music_id: int
+        music_id: Optional[int] = None
     ) -> ResultEntity:
         """
         获取用户的所有音乐收藏夹列表
 
         Args:
             user_id: 当前用户ID
-            music_id: 要检查的音乐ID
+            music_id: 要检查的音乐ID（**可不传**；不传时 checked 全部为 0）
 
         Returns:
             ResultEntity: 收藏夹列表
@@ -1020,9 +1020,7 @@ class MusicService:
             if not user_id:
                 return ResultUtil.fail(msg="用户ID不能为空", data=None)
 
-            if not music_id or music_id <= 0:
-                return ResultUtil.fail(msg="音乐ID不能为空", data=None)
-
+            # music_id 可以为空：不传时 SQL 里 t3.music_id = NULL 不匹配，checked 全部为 0
             # 获取收藏夹列表
             directory_list = self.music_repository.get_favorite_directory_list(
                 user_id=user_id,

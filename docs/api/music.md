@@ -311,7 +311,7 @@
 
 ### 17. 收藏夹列表
 - 接口：`GET /service/music/getFavoriteDirectory`
-- 入参：`X-User-Id`（Header）+ Query：`musicId`
+- 入参：`X-User-Id`（Header）+ Query：`musicId`（**可不传**；不传时 `checked` 全部为 0，用于只展示收藏夹列表）
 - 出参：ResultEntity，data 为收藏夹列表（含 total、checked、cover）
 - 出参示例：
 ```json
