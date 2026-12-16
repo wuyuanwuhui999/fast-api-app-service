@@ -779,3 +779,51 @@ async def get_vip_package_list(
         ResultEntity: 套餐列表（total=条数）
     """
     return await music_service.get_vip_package_list()
+
+
+@router.post("/createVipOrder", response_model=ResultEntity)
+async def create_vip_order(
+    packageId: int = Query(..., description="套餐ID（getVipPackageList 返回的 id）"),
+    current_user_id: str = Depends(get_user_id_from_header),
+    music_service: MusicService = Depends()
+) -> ResultEntity:
+    """
+    创建会员订单（待支付）
+
+    只允许购买上架（status=1）的套餐；订单里存套餐名/价格/天数的快照。
+    本接口不改会员状态，拿到 orderNo 后调用 payVipOrder 完成支付。
+
+    Returns:
+        ResultEntity: {orderNo, payStatus=0, price, packageId, packageName, durationDays, ...}
+    """
+    return await music_service.create_vip_order(
+        user_id=current_user_id,
+        package_id=packageId
+    )
+
+
+@router.post("/payVipOrder", response_model=ResultEntity)
+async def pay_vip_order(
+    orderNo: str = Query(..., description="订单号（createVipOrder 返回的 orderNo）"),
+    current_user_id: str = Depends(get_user_id_from_header),
+    music_service: MusicService = Depends()
+) -> ResultEntity:
+    """
+    支付会员订单（mock 支付，直接成功）并开通/续费会员
+
+    到期时间（续费叠加）：
+      base = max(now(), 当前 expireTime)；newExpire = base + 套餐 durationDays
+      - 还没过期：在原到期时间上继续加（剩 10 天 + 月度 30 天 = 剩 40 天）
+      - 已过期 / 首次购买：从现在开始算
+      - 永久会员 / 永久套餐：保持永久，不叠加
+
+    订单已支付时接口幂等（返回当前状态，不会重复叠加）；本项目不支持退款。
+
+    Returns:
+        ResultEntity: {orderNo, payStatus=1, payType=mock, payTime, price, durationDays,
+                       isVip, isExpired, isForever, vipLevel, startTime, expireTime, lastOrderNo, ...}
+    """
+    return await music_service.pay_vip_order(
+        user_id=current_user_id,
+        order_no=orderNo
+    )

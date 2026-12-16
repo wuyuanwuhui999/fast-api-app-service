@@ -14,6 +14,17 @@ class MusicVipPackageRepository:
     def __init__(self, db: Session):
         self.db = db
 
+    def get_package(self, package_id: int, only_on_sale: bool = True):
+        """按 id 取套餐（下单时校验用）；only_on_sale=True 时下架的套餐返回 None。"""
+        try:
+            q = self.db.query(MusicVipPackageModel).filter(MusicVipPackageModel.id == package_id)
+            if only_on_sale:
+                q = q.filter(MusicVipPackageModel.status == 1)
+            return q.first()
+        except Exception as e:
+            logger.error(f"查询会员套餐失败: {str(e)}", exc_info=True)
+            return None
+
     def get_vip_package_list(self, status: int = 1) -> List[Dict[str, Any]]:
         """查询套餐列表：默认只返回上架（status=1）的，按 sort 升序、id 升序。
 
