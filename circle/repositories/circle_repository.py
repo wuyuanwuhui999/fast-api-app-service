@@ -40,6 +40,10 @@ class CircleRepository:
         - type == MUSIC 时 LEFT JOIN music 表
         - type == MOVIE 时 LEFT JOIN movie 表
         - 始终 LEFT JOIN user 表
+
+        注意：music 表已没有 permission 列（会员限制改用 need_vip），
+        列表里不下发第三方 playUrl，且只给免费歌（need_vip=0）下发 local_play_url / lyrics；
+        会员歌的播放地址请调 getMusicDetail（按用户会员身份下发完整地址或试听地址）。
         """
         try:
             music_columns = ""
@@ -53,9 +57,9 @@ class CircleRepository:
                     m.author_name AS music_author_name,
                     m.album_name AS music_album_name,
                     m.cover AS music_cover,
-                    CASE WHEN 0 >= m.permission THEN m.play_url ELSE NULL END AS music_play_url,
-                    CASE WHEN 0 >= m.permission THEN m.local_play_url ELSE NULL END AS music_local_play_url,
-                    CASE WHEN 0 >= m.permission THEN m.lyrics ELSE NULL END AS music_lyrics,
+                    NULL AS music_play_url,
+                    CASE WHEN m.need_vip = 0 THEN m.local_play_url ELSE NULL END AS music_local_play_url,
+                    CASE WHEN m.need_vip = 0 THEN m.lyrics ELSE NULL END AS music_lyrics,
                 """
                 join_sql = "LEFT JOIN music m ON c.relation_id = m.id"
             elif circle_type == "MOVIE":
