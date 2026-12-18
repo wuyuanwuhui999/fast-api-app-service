@@ -1,25 +1,25 @@
-"""会员套餐（music_vip_package）仓储：只读列表，供前端会员购买页展示。"""
+"""会员套餐（vip_package）仓储：套餐列表 / 按 id 取套餐（音乐、电影共用）。"""
 import json
 import logging
 from typing import Any, Dict, List
 
 from sqlalchemy.orm import Session
 
-from music.models.music_vip_package import MusicVipPackageModel
+from pay.models.vip_package_model import VipPackageModel
 
 logger = logging.getLogger(__name__)
 
 
-class MusicVipPackageRepository:
+class VipPackageRepository:
     def __init__(self, db: Session):
         self.db = db
 
     def get_package(self, package_id: int, only_on_sale: bool = True):
         """按 id 取套餐（下单时校验用）；only_on_sale=True 时下架的套餐返回 None。"""
         try:
-            q = self.db.query(MusicVipPackageModel).filter(MusicVipPackageModel.id == package_id)
+            q = self.db.query(VipPackageModel).filter(VipPackageModel.id == package_id)
             if only_on_sale:
-                q = q.filter(MusicVipPackageModel.status == 1)
+                q = q.filter(VipPackageModel.status == 1)
             return q.first()
         except Exception as e:
             logger.error(f"查询会员套餐失败: {str(e)}", exc_info=True)
@@ -32,9 +32,9 @@ class MusicVipPackageRepository:
         这里解析成数组返回，方便前端直接渲染；解析失败则原样返回字符串。
         """
         try:
-            rows = self.db.query(MusicVipPackageModel).filter(
-                MusicVipPackageModel.status == status
-            ).order_by(MusicVipPackageModel.sort.asc(), MusicVipPackageModel.id.asc()).all()
+            rows = self.db.query(VipPackageModel).filter(
+                VipPackageModel.status == status
+            ).order_by(VipPackageModel.sort.asc(), VipPackageModel.id.asc()).all()
 
             result: List[Dict[str, Any]] = []
             for p in rows:

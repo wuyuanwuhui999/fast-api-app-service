@@ -2,7 +2,7 @@
 """music 会员播放地址屏蔽（方案A）端到端验证。
 
 跑法：cd fast-api-app-service && .venv/bin/python test/verify_vip_mask.py
-会临时改 music id=2 的 need_vip/local_preview_url 并插 music_user_vip 行，跑完自动还原。
+会临时改 music id=2 的 need_vip/local_preview_url 并插 user_vip 行，跑完自动还原。
 
   1) 非会员 + need_vip=1 -> localPlayUrl 换成试听地址, isPreview=true, needVip=1
   2) 会员（expire_time 未来） -> localPlayUrl 是完整地址, 无 isPreview
@@ -89,8 +89,8 @@ try:
     # 快照该用户原来的会员记录（跑完还原，不能把真实数据删了）
     orig_vip = db.execute(text(
         "select vip_level, start_time, expire_time, is_forever, last_package_id, last_order_no "
-        "from music_user_vip where user_id=:u"), {"u": user_id}).mappings().first()
-    db.execute(text("delete from music_user_vip where user_id=:u"), {"u": user_id})
+        "from user_vip where user_id=:u"), {"u": user_id}).mappings().first()
+    db.execute(text("delete from user_vip where user_id=:u"), {"u": user_id})
     db.commit()
 
     def set_song(need_vip, preview):
@@ -100,8 +100,8 @@ try:
 
     def set_vip(expire_delta_hours, is_forever=0):
         now = datetime.now()
-        db.execute(text("delete from music_user_vip where user_id=:u"), {"u": user_id})
-        db.execute(text("""insert into music_user_vip(user_id, vip_level, start_time, expire_time, is_forever, create_time, update_time)
+        db.execute(text("delete from user_vip where user_id=:u"), {"u": user_id})
+        db.execute(text("""insert into user_vip(user_id, vip_level, start_time, expire_time, is_forever, create_time, update_time)
                            values (:u, 1, :s, :e, :f, now(), now())"""),
                    {"u": user_id, "s": now - timedelta(days=10),
                     "e": now + timedelta(hours=expire_delta_hours), "f": is_forever})
@@ -145,7 +145,7 @@ try:
     ck("永久会员(is_forever=1): 返回完整地址", m.get("localPlayUrl") == orig["local_play_url"], m.get("localPlayUrl"))
 
     # ---------- 5) 免费歌不受影响 ----------
-    db.execute(text("delete from music_user_vip where user_id=:u"), {"u": user_id})
+    db.execute(text("delete from user_vip where user_id=:u"), {"u": user_id})
     db.commit()
     set_song(0, None)
     m = detail(user_id)
@@ -156,10 +156,10 @@ finally:
     try:
         db.execute(text("update music set need_vip=:n, local_preview_url=:p where id=:i"),
                    {"n": orig["need_vip"], "p": orig["local_preview_url"], "i": TEST_SONG_ID})
-        db.execute(text("delete from music_user_vip where user_id=:u"), {"u": user_id})
+        db.execute(text("delete from user_vip where user_id=:u"), {"u": user_id})
         if orig_vip is not None:
             db.execute(text(
-                "insert into music_user_vip(user_id, vip_level, start_time, expire_time, is_forever, "
+                "insert into user_vip(user_id, vip_level, start_time, expire_time, is_forever, "
                 "last_package_id, last_order_no, create_time, update_time) "
                 "values (:u, :lvl, :st, :et, :fv, :pkg, :ord, now(), now())"),
                 {"u": user_id, "lvl": orig_vip["vip_level"], "st": orig_vip["start_time"],
@@ -167,8 +167,8 @@ finally:
                  "pkg": orig_vip["last_package_id"], "ord": orig_vip["last_order_no"]})
         db.commit()
         now = db.execute(text("select need_vip, local_preview_url from music where id=:i"), {"i": TEST_SONG_ID}).mappings().first()
-        left = db.execute(text("select count(*) from music_user_vip")).scalar()
-        print(f"  还原: music id={TEST_SONG_ID} need_vip={now['need_vip']} preview={now['local_preview_url']} | music_user_vip 行数={left}")
+        left = db.execute(text("select count(*) from user_vip")).scalar()
+        print(f"  还原: music id={TEST_SONG_ID} need_vip={now['need_vip']} preview={now['local_preview_url']} | user_vip 行数={left}")
     except Exception as e:
         print("  还原失败:", e)
     db.close()

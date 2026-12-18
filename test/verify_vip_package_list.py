@@ -2,8 +2,8 @@
 """getVipPackageList（会员套餐列表）回归校验。
 
 跑法：
-    cd fast-api-app-service && BASE_URL=http://127.0.0.1:4002 .venv/bin/python test/verify_vip_package_list.py   # FastAPI
-    cd fast-api-app-service && BASE_URL=http://127.0.0.1:3002 .venv/bin/python test/verify_vip_package_list.py   # Spring（先启动 music 3002）
+    cd fast-api-app-service && BASE_URL=http://127.0.0.1:4012 .venv/bin/python test/verify_vip_package_list.py   # FastAPI
+    cd fast-api-app-service && BASE_URL=http://127.0.0.1:3012 .venv/bin/python test/verify_vip_package_list.py   # Spring（先启动 pay 3012）
 
 覆盖：3 条套餐、按 sort 排序、字段齐全、benefit 解析成数组、下架（status=0）不返回（跑完还原）。
 （脚本式回归校验，不是框架化测试套件）
@@ -14,7 +14,7 @@ import sys
 
 import requests
 
-BASE = os.getenv("BASE_URL", "http://127.0.0.1:4002")
+BASE = os.getenv("BASE_URL", "http://127.0.0.1:4012")
 
 bad = []
 
@@ -31,11 +31,11 @@ def mysql(sql):
 
 
 def api():
-    r = requests.get(f"{BASE}/service/music/getVipPackageList", timeout=20)
+    r = requests.get(f"{BASE}/service/pay/getVipPackageList", timeout=20)
     return r.json()
 
 
-orig_status = mysql("select status from music_vip_package where name='季度套餐';")
+orig_status = mysql("select status from vip_package where name='季度套餐';")
 
 try:
     print(f"1) 套餐列表（BASE={BASE}）")
@@ -60,14 +60,14 @@ try:
        next((p.get("durationDays") for p in data if p.get("name") == "年度套餐"), None) == 365)
 
     print("2) 下架的套餐不返回（临时把 季度套餐 置为下架）")
-    mysql("update music_vip_package set status=0 where name='季度套餐';")
+    mysql("update vip_package set status=0 where name='季度套餐';")
     r = api()
     names = [p.get("name") for p in (r.get("data") or [])]
     ck("只剩 2 条（季度套餐被过滤）", len(names) == 2 and "季度套餐" not in names, names)
     ck("total=2", r.get("total") == 2, r.get("total"))
 finally:
-    mysql(f"update music_vip_package set status={orig_status} where name='季度套餐';")
-    print("  还原: 季度套餐 status =", mysql("select status from music_vip_package where name='季度套餐';"))
+    mysql(f"update vip_package set status={orig_status} where name='季度套餐';")
+    print("  还原: 季度套餐 status =", mysql("select status from vip_package where name='季度套餐';"))
 
 print()
 print("RESULT:", "all checks passed" if not bad else f"{len(bad)} FAILED -> {bad}")

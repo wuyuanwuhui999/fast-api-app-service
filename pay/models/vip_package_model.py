@@ -1,21 +1,22 @@
-"""会员套餐表模型（music_vip_package）。
+"""会员套餐表模型（vip_package）：音乐/电影共用的会员套餐。
 
 表结构见 play.sql：
-  music_vip_package(id, name, package_type, price, original_price, duration_days,
-                    description, benefit, is_recommend, sort, status, create_time, update_time)
-"""
-from decimal import Decimal
+  vip_package(id, name, package_type, price, original_price, duration_days,
+              description, benefit, is_recommend, sort, status, create_time, update_time)
 
+package_type：duration=按时长（duration_days 天） / forever=永久
+status：1=上架 0=下架
+"""
 from sqlalchemy import Column, DateTime, Integer, Numeric, String, func
 
 from common.config.common_database import Base
 
 
-class MusicVipPackageModel(Base):
-    """音乐会员套餐表"""
-    __tablename__ = "music_vip_package"
+class VipPackageModel(Base):
+    """会员套餐表"""
+    __tablename__ = "vip_package"
     __table_args__ = {
-        "comment": "音乐会员套餐表",
+        "comment": "会员套餐表（音乐/电影共用）",
         "mysql_charset": "utf8mb4",
     }
 
@@ -34,4 +35,4 @@ class MusicVipPackageModel(Base):
     update_time = Column(DateTime, server_default=func.now(), onupdate=func.now(), comment="更新时间")
 
     def __repr__(self):
-        return f"<MusicVipPackage(id={self.id}, name={self.name}, price={self.price})>"
+        return f"<VipPackage(id={self.id}, name={self.name}, price={self.price})>"

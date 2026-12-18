@@ -9,7 +9,7 @@
 会临时把 music id=2 设成 need_vip=1 + 写模拟试听地址，跑完还原。
 播放地址规则（B 方案）：会员/免费歌 localPlayUrl=完整地址；非会员+会员歌 localPlayUrl=null（试听地址在 localPreviewUrl）；
 接口任何地方都不返回 playUrl（第三方远程地址）。
-会员用户 = 库里已有 music_user_vip 记录的 f71d6c016fa94cd29f9db53f71ec7b62。
+会员用户 = 库里已有 user_vip 记录的 f71d6c016fa94cd29f9db53f71ec7b62。
 （脚本式回归校验，不是框架化测试套件）
 """
 import os, sys, requests

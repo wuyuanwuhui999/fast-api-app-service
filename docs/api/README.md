@@ -63,7 +63,8 @@
 | circle | circle-service | 4004 | /service/circle | 5 | [circle.md](circle.md) |
 | company | company-service | 4011 | /service/company | 8 | [company.md](company.md) |
 | movie | movie-service | 4001 | /service/movie | 23 | [movie.md](movie.md) |
-| music | music-service | 4002 | /service/music | 23 | [music.md](music.md) |
+| music | music-service | 4002 | /service/music | 19 | [music.md](music.md) |
+| pay | pay-service | 4012 | /service/pay | 4 | [pay.md](pay.md) |
 | prompt | prompt-service | 4008 | /service/prompt | 5 | [prompt.md](prompt.md) |
 | social | social-service | 4003 | /service/social | 8 | [social.md](social.md) |
 | tenant | tenant-service | 4007 | /service/tenant | 12 | [tenant.md](tenant.md) |
@@ -137,7 +138,10 @@
 23 个接口，见 [movie.md](movie.md)。
 
 ### music（音乐）
-23 个接口，见 [music.md](music.md)。
+19 个接口，见 [music.md](music.md)。（会员接口已迁到 pay 模块）
+
+### pay（会员）
+4 个接口，见 [pay.md](pay.md)。
 
 ### prompt（提示词）
 | 方法 | 接口 | 作用 |

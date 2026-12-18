@@ -37,6 +37,10 @@ sleep 2
 python -m uvicorn circle.main:app --reload --port 4004 --host 0.0.0.0 &
 
 sleep 2
+
+python -m uvicorn pay.main:app --reload --port 4012 --host 0.0.0.0 &
+
+sleep 2
 echo ""
 echo "所有服务已启动"
 echo "========================================"
@@ -50,6 +54,7 @@ echo "Company:    http://localhost:4011"
 echo "Music:      http://localhost:4002"
 echo "Social:     http://localhost:4003"  # 新增
 echo "Circle:     http://localhost:4004"
+echo "Pay:        http://localhost:4012"
 echo "========================================"
 
 echo ""

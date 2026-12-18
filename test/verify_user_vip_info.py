@@ -2,11 +2,11 @@
 """getUserVipInfo（用户最近一次会员情况）回归校验。
 
 跑法：
-    cd fast-api-app-service && BASE_URL=http://127.0.0.1:4002 .venv/bin/python test/verify_user_vip_info.py   # FastAPI
-    cd fast-api-app-service && BASE_URL=http://127.0.0.1:3002 .venv/bin/python test/verify_user_vip_info.py   # Spring（先启动 music 3002）
+    cd fast-api-app-service && BASE_URL=http://127.0.0.1:4012 .venv/bin/python test/verify_user_vip_info.py   # FastAPI
+    cd fast-api-app-service && BASE_URL=http://127.0.0.1:3012 .venv/bin/python test/verify_user_vip_info.py   # Spring（先启动 pay 3012）
 
 覆盖：有效会员 / 已过期 / 永久会员 / 从未开通（无记录）4 种返回结构。
-会临时改写 f71d6c016fa94cd29f9db53f71ec7b62 的 music_user_vip 行，跑完还原成原值（有效会员：expire=2027-01-13）。
+会临时改写 f71d6c016fa94cd29f9db53f71ec7b62 的 user_vip 行，跑完还原成原值（有效会员：expire=2027-01-13）。
 （脚本式回归校验，不是框架化测试套件）
 """
 import os
@@ -15,7 +15,7 @@ import sys
 
 import requests
 
-BASE = os.getenv("BASE_URL", "http://127.0.0.1:4002")
+BASE = os.getenv("BASE_URL", "http://127.0.0.1:4012")
 VIP_UID = "f71d6c016fa94cd29f9db53f71ec7b62"
 NO_VIP_UID = "hv-verify-no-vip-user"
 
@@ -34,12 +34,12 @@ def mysql(sql):
 
 
 def api(uid):
-    r = requests.get(f"{BASE}/service/music/getUserVipInfo", headers={"X-User-Id": uid}, timeout=20)
+    r = requests.get(f"{BASE}/service/pay/getUserVipInfo", headers={"X-User-Id": uid}, timeout=20)
     return r.json()
 
 
 orig = mysql(f"select concat_ws('|', ifnull(start_time,'NULL'), expire_time, is_forever, ifnull(last_package_id,'NULL'), ifnull(last_order_no,'NULL')) "
-             f"from music_user_vip where user_id='{VIP_UID}';")
+             f"from user_vip where user_id='{VIP_UID}';")
 orig_start, orig_expire, orig_forever, orig_pkg, orig_order = orig.split("|")
 print(f"基线: start={orig_start} expire={orig_expire} is_forever={orig_forever} package={orig_pkg}")
 
@@ -60,7 +60,7 @@ try:
     ck("不返回过期天数（前端算）", "expireDays" not in d and "expiredDays" not in d and "remainDays" not in d)
 
     print("2) 已过期（临时把 expire_time 改成 10 天前）")
-    mysql(f"update music_user_vip set expire_time = date_sub(now(), interval 10 day) where user_id='{VIP_UID}';")
+    mysql(f"update user_vip set expire_time = date_sub(now(), interval 10 day) where user_id='{VIP_UID}';")
     r = api(VIP_UID)
     d = r.get("data") or {}
     ck("isVip=false", d.get("isVip") is False, d.get("isVip"))
@@ -69,14 +69,14 @@ try:
     ck("套餐信息仍返回", d.get("packageName") == "月度套餐" and d.get("packageId") == 1)
 
     print("3) 永久会员（is_forever=1）")
-    mysql(f"update music_user_vip set is_forever=1 where user_id='{VIP_UID}';")
+    mysql(f"update user_vip set is_forever=1 where user_id='{VIP_UID}';")
     r = api(VIP_UID)
     d = r.get("data") or {}
     ck("isVip=true", d.get("isVip") is True, d.get("isVip"))
     ck("isForever=1", d.get("isForever") == 1, d.get("isForever"))
     ck("isExpired=false", d.get("isExpired") is False, d.get("isExpired"))
 
-    print("4) 从未开通（无 music_user_vip 记录）")
+    print("4) 从未开通（无 user_vip 记录）")
     r = api(NO_VIP_UID)
     d = r.get("data") or {}
     ck("status=SUCCESS", r.get("status") == "SUCCESS")
@@ -87,9 +87,9 @@ try:
     ck("返回字段齐全", set(d.keys()) >= {"isVip", "isExpired", "isForever", "vipLevel", "startTime",
                                         "expireTime", "packageId", "packageName", "lastOrderNo"}, sorted(d.keys()))
 finally:
-    mysql(f"update music_user_vip set start_time='{orig_start}', expire_time='{orig_expire}', is_forever={orig_forever} "
+    mysql(f"update user_vip set start_time='{orig_start}', expire_time='{orig_expire}', is_forever={orig_forever} "
           f"where user_id='{VIP_UID}';")
-    print("  还原:", mysql(f"select concat_ws('|', start_time, expire_time, is_forever) from music_user_vip where user_id='{VIP_UID}';"))
+    print("  还原:", mysql(f"select concat_ws('|', start_time, expire_time, is_forever) from user_vip where user_id='{VIP_UID}';"))
 
 print()
 print("RESULT:", "all checks passed" if not bad else f"{len(bad)} FAILED -> {bad}")
