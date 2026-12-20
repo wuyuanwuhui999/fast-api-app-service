@@ -219,6 +219,17 @@ fast-api-app-service/
 
 └── README.md             # 项目文档
 
+**回归校验**
+
+接口/数据改动的回归校验统一入口（脚本式校验，不是 pytest）：
+
+```bash
+bash test/run.sh          # 逐个跑 test/verify_*.py；服务没启动的用例自动 SKIP，全部通过 exit 0
+bash test/run.sh --all    # 额外跑 verify_full_sql.py（跨语言文本一致性 + 智能搜索端到端）
+```
+
+脚本会临时改写库里的测试数据并在 `finally` 里还原，可重复执行；依赖本机服务：music 4002、circle 4004、pay 4012、网关 4000。
+
 **部署说明**
 
 1. 确保所有依赖服务（PostgreSQL、Redis、Elasticsearch、Ollama）已正确配置并启动
