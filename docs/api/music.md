@@ -564,6 +564,8 @@
 
 ### 2. music_like
 
+> 唯一约束：`uk_music_user(music_id, user_id)`（同一用户对同一首歌只能有一条点赞记录）。历史上 `music_like` 出现过重复行，列表 SQL 直接 `LEFT JOIN music_like` 会把同一首歌扇出成多行（第 1、2 条完全一样、一页返回 21 条）。已删除重复行 + 加唯一索引，列表 SQL 也改成 `SELECT DISTINCT music_id` 子查询兜底。
+
 | 字段 | 类型 | 空 | 键 | 说明 |
 |------|------|-----|------|------|
 | id | int | 否 | 主键 |  主键 |

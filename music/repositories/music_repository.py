@@ -190,10 +190,14 @@ class MusicRepository:
                         ORDER BY IFNULL(ps.play_count, 0) DESC, t2.create_time ASC
                         LIMIT :offset, :page_size
                     ) t3
-                    LEFT JOIN music_like t4 ON t3.id = t4.music_id AND t4.user_id = :user_id
+                    LEFT JOIN (
+                        -- 用 DISTINCT 子查询兜底：music_like 历史上出现过同一 (music_id,user_id) 重复行，
+                        -- 直接 LEFT JOIN 会把同一首歌扇出成多行（列表里出现重复歌曲）
+                        SELECT DISTINCT music_id FROM music_like WHERE user_id = :user_id
+                    ) t4 ON t3.id = t4.music_id
                     LEFT JOIN music_play_stat ps2 ON ps2.music_id = t3.id
                     WHERE t3.id IS NOT NULL
-                    ORDER BY IFNULL(ps2.play_count, 0) DESC
+                    ORDER BY IFNULL(ps2.play_count, 0) DESC, t3.create_time ASC
                 """),
                 {"category_id": category_id, "offset": offset, "page_size": page_size, "user_id": user_id}
             ).mappings().all()
