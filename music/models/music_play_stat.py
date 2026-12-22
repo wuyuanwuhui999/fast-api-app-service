@@ -53,3 +53,59 @@ class MusicPlayStatModel(Base):
 
     def __repr__(self):
         return f"<MusicPlayStat(music_id={self.music_id}, play_count={self.play_count})>"
+
+
+class MusicCategoryPlayStatModel(Base):
+    """歌曲类别播放统计表（每个类别的播放总次数，用于类别热度/排行）
+
+    主键 category_id：播放记录插入后异步 UPSERT 自增（**只有前端传了 categoryId 才写**）。
+    """
+    __tablename__ = "music_category_play_stat"
+    __table_args__ = (
+        Index("idx_play_count", "play_count"),
+        {
+            "comment": "歌曲类别播放统计表（每个类别的播放总次数，用于类别热度/排行）",
+            "mysql_charset": "utf8mb4",
+            "mysql_collate": "utf8mb4_general_ci",
+            "mysql_engine": "InnoDB"
+        }
+    )
+
+    category_id = Column(Integer, primary_key=True, comment="音乐分类id（前端播放时上报的类别）")
+    play_count = Column(BIGINT(unsigned=True), nullable=False, default=0, comment="该类别播放总次数")
+    first_play_time = Column(DateTime, nullable=True, comment="首次播放时间")
+    last_play_time = Column(DateTime, nullable=True, comment="最近播放时间")
+    create_time = Column(DateTime, nullable=False, comment="创建时间")
+    update_time = Column(DateTime, nullable=False, comment="更新时间")
+
+    def __repr__(self):
+        return f"<MusicCategoryPlayStat(category_id={self.category_id}, play_count={self.play_count})>"
+
+
+class UserMusicCategoryPlayStatModel(Base):
+    """用户类别播放统计表（每用户每类别的播放次数，用于个人类别偏好）
+
+    主键 (user_id, category_id)：播放记录插入后异步 UPSERT 自增（**只有前端传了 categoryId 才写**）。
+    """
+    __tablename__ = "music_user_category_play_stat"
+    __table_args__ = (
+        Index("idx_user_last", "user_id", "last_play_time"),
+        {
+            "comment": "用户类别播放统计表（每用户每类别的播放次数，用于个人类别偏好）",
+            "mysql_charset": "utf8mb4",
+            "mysql_collate": "utf8mb4_general_ci",
+            "mysql_engine": "InnoDB"
+        }
+    )
+
+    user_id = Column(String(64), primary_key=True, comment="用户id")
+    category_id = Column(Integer, primary_key=True, comment="音乐分类id（前端播放时上报的类别）")
+    play_count = Column(INTEGER(unsigned=True), nullable=False, default=0, comment="该用户在该类别的播放总次数")
+    first_play_time = Column(DateTime, nullable=True, comment="首次播放时间")
+    last_play_time = Column(DateTime, nullable=True, comment="最近播放时间")
+    create_time = Column(DateTime, nullable=False, comment="创建时间")
+    update_time = Column(DateTime, nullable=False, comment="更新时间")
+
+    def __repr__(self):
+        return (f"<UserMusicCategoryPlayStat(user_id={self.user_id}, category_id={self.category_id}, "
+                f"play_count={self.play_count})>")

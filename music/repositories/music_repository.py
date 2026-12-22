@@ -182,7 +182,8 @@ class MusicRepository:
                     SELECT t3.*,
                            (CASE WHEN t4.music_id IS NOT NULL THEN 1 ELSE 0 END) AS is_like
                     FROM (
-                        SELECT t2.*
+                        -- 把分类关系上的 category_id 一起带出来，前端播放时回传给 insertMusicRecord
+                        SELECT t2.*, t1.category_id
                         FROM music_category_relation t1
                         JOIN music t2 ON t1.music_id = t2.id
                         LEFT JOIN music_play_stat ps ON ps.music_id = t2.id
@@ -927,6 +928,38 @@ class MusicRepository:
                 last_play_time = IF(last_play_time IS NULL, :play_time, GREATEST(last_play_time, :play_time)),
                 update_time = NOW()
         """), {"music_id": music_id, "play_time": play_time})
+
+    def increment_category_play_stat(self, category_id: int, play_time: Optional[datetime] = None) -> None:
+        """类别维度统计表自增（category_id 唯一，播放一次 +1，同时刷新 last_play_time/update_time）
+
+        只有前端在 insertMusicRecord 里传了 categoryId 才会走到这里。
+        """
+        play_time = play_time or datetime.now()
+        self.db.execute(text("""
+            INSERT INTO music_category_play_stat
+                (category_id, play_count, first_play_time, last_play_time, create_time, update_time)
+            VALUES (:category_id, 1, :play_time, :play_time, NOW(), NOW())
+            ON DUPLICATE KEY UPDATE
+                play_count = play_count + 1,
+                first_play_time = IF(first_play_time IS NULL, :play_time, first_play_time),
+                last_play_time = IF(last_play_time IS NULL, :play_time, GREATEST(last_play_time, :play_time)),
+                update_time = NOW()
+        """), {"category_id": category_id, "play_time": play_time})
+
+    def increment_music_user_category_play_stat(self, user_id: str, category_id: int,
+                                                play_time: Optional[datetime] = None) -> None:
+        """用户×类别统计表自增（(user_id, category_id) 唯一，播放一次 +1）"""
+        play_time = play_time or datetime.now()
+        self.db.execute(text("""
+            INSERT INTO music_user_category_play_stat
+                (user_id, category_id, play_count, first_play_time, last_play_time, create_time, update_time)
+            VALUES (:user_id, :category_id, 1, :play_time, :play_time, NOW(), NOW())
+            ON DUPLICATE KEY UPDATE
+                play_count = play_count + 1,
+                first_play_time = IF(first_play_time IS NULL, :play_time, first_play_time),
+                last_play_time = IF(last_play_time IS NULL, :play_time, GREATEST(last_play_time, :play_time)),
+                update_time = NOW()
+        """), {"user_id": user_id, "category_id": category_id, "play_time": play_time})
 
     def check_music_exists(self, music_id: int) -> bool:
         """检查音乐是否存在"""

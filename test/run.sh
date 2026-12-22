@@ -71,6 +71,9 @@ run_case verify_vip_package_list.py    4012 BASE_URL=http://127.0.0.1:4012
 run_case verify_user_vip_info.py       4012 BASE_URL=http://127.0.0.1:4012
 run_case verify_vip_order.py           4012 BASE_URL=http://127.0.0.1:4012
 
+# 播放类别统计（insertMusicRecord 带 categoryId 时异步 upsert 两张类别统计表）
+run_case verify_play_stat_category.py  4002 BASE_URL=http://127.0.0.1:4002
+
 # 可选：full_sql 落库校验（跨语言文本一致性 + 端到端，需网关 4000 与 Spring 仓库）
 if [[ "$RUN_ALL" == "1" ]]; then
   run_case verify_full_sql.py 4000

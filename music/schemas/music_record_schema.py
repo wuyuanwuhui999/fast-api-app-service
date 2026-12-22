@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class InsertMusicRecordSchema(BaseModel):
     """插入音乐播放记录请求Schema"""
     musicId: int = Field(..., description="音乐ID", alias="musicId")
+    categoryId: Optional[int] = Field(None, description="播放时所在类别的ID（从分类列表点进来时由前端带上；不传则不写类别统计表）")
     platform: Optional[str] = Field(None, description="播放平台（iOS/Android/Web等）")
     version: Optional[str] = Field(None, description="App版本号")
     device: Optional[str] = Field(None, description="设备型号")
@@ -15,6 +16,7 @@ class InsertMusicRecordSchema(BaseModel):
         json_schema_extra={
             "example": {
                 "musicId": 1001,
+                "categoryId": 68,
                 "platform": "Android",
                 "version": "2.5.1",
                 "device": "Xiaomi11"

@@ -81,6 +81,7 @@
 - 入参：`X-User-Id`（Header）+ Query：`categoryId`、`pageNum`（默认 1）、`pageSize`（默认 10）
 - 说明：从 `music_category_relation` 表按 `category_id` 取出 `music_id`，再关联 `music` 表查音乐详情（只取 `local_play_url` 不为空的歌曲），并 LEFT JOIN `music_like` 得到当前用户的点赞状态 `isLike`
 - 排序：LEFT JOIN `music_play_stat`（`music_play_stat.music_id = music.id`），先按 `play_count` **降序**，再按 `music.create_time` **升序**；没有统计行的歌曲按 0 次播放处理
+- 返回每首歌带 `categoryId`（分类列表请求的 `categoryId`，来自 `music_category_relation`）；前端播放时把它回传给 `insertMusicRecord`，服务端据此更新类别播放统计表
 - 出参：ResultEntity，data 为音乐列表（含 isLike），`total` 为总数
 - 出参示例：
 ```json
@@ -191,7 +192,8 @@
 
 ### 10. 插入播放记录
 - 接口：`POST /service/music/insertMusicRecord`
-- 入参：`X-User-Id`（Header）+ Body（InsertMusicRecordSchema：`musicId`、`platform`、`version`、`device`）
+- 入参：`X-User-Id`（Header）+ Body（InsertMusicRecordSchema：`musicId`、`categoryId`(可选)、`platform`、`version`、`device`）
+- `categoryId`：播放时所在类别的 id（前端从分类列表进来播放时带上；**不传则不写类别统计表**，搜索/收藏夹等场景不传）
 - 出参：ResultEntity，data 为新增记录 ID
 - 出参示例：
 ```json
@@ -676,7 +678,7 @@
 
 ### 播放记录统计（异步双写）
 
-- 播放记录接口 `insertMusicRecord`：**同步**插入 `music_record`（唯一事实来源），**异步**更新两张统计表；
+- 播放记录接口 `insertMusicRecord`：**同步**插入 `music_record`（唯一事实来源），**异步**更新统计表（用户×歌 / 歌 / 类别×歌 / 用户×类别，后两张只有传了 `categoryId` 才写）；
   统计失败只记 warning，**不回滚播放记录**，也不影响接口返回
 - 同一首歌重复播放上报几次就计几次（不做去重）
 - 统计更新用原子 UPSERT（`ON DUPLICATE KEY UPDATE play_count = play_count + 1`），同时刷新
@@ -705,5 +707,30 @@
 | play_count | bigint unsigned | 否 | 索引 | 该歌曲的播放总次数（idx_play_count，用于排名） |
 | first_play_time | datetime | 是 |  | 首次播放时间 |
 | last_play_time | datetime | 是 |  | 最近播放时间 |
+| create_time | datetime | 否 |  | 创建时间 |
+| update_time | datetime | 否 |  | 更新时间（每次统计更新刷新） |
+
+### 13. music_category_play_stat（歌曲类别播放统计表）
+
+> 播放记录异步写入：只有 `insertMusicRecord` 带 `categoryId` 才写；按「播放当时所在类别」计数（同一首歌从不同榜单播放，分别计入各自类别）。
+
+| 字段 | 类型 | 空 | 键 | 说明 |
+|------|------|-----|------|------|
+| category_id | int | 否 | 主键 | 音乐分类id（前端播放时上报的类别） |
+| play_count | bigint unsigned | 否 | 索引 idx_play_count | 该类别播放总次数 |
+| first_play_time | datetime | 是 |  | 首次播放时间 |
+| last_play_time | datetime | 是 |  | 最近播放时间 |
+| create_time | datetime | 否 |  | 创建时间 |
+| update_time | datetime | 否 |  | 更新时间（每次统计更新刷新） |
+
+### 14. music_user_category_play_stat（用户类别播放统计表）
+
+| 字段 | 类型 | 空 | 键 | 说明 |
+|------|------|-----|------|------|
+| user_id | varchar(64) | 否 | 主键 | 用户id |
+| category_id | int | 否 | 主键 | 音乐分类id |
+| play_count | int unsigned | 否 |  | 该用户在该类别的播放总次数 |
+| first_play_time | datetime | 是 |  | 首次播放时间 |
+| last_play_time | datetime | 是 |  | 最近播放时间（索引 idx_user_last） |
 | create_time | datetime | 否 |  | 创建时间 |
 | update_time | datetime | 否 |  | 更新时间（每次统计更新刷新） |

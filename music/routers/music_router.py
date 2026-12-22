@@ -326,7 +326,9 @@ async def insert_music_record(
     用户播放音乐时，记录一条播放历史到 music_record 表
 
     Args:
-        record_data: 播放记录请求参数（musicId, platform, version, device）
+        record_data: 播放记录请求参数（musicId, categoryId?, platform, version, device）
+                     categoryId 可选：前端从分类列表进入播放时带上，服务端异步更新两张类别统计表；
+                     不传（搜索/收藏夹等场景）则不写类别统计表
         current_user_id: 当前登录用户ID（由网关透传）
         music_service: 音乐服务实例
 

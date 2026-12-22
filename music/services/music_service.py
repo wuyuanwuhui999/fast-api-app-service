@@ -480,12 +480,15 @@ class MusicService:
             logger.error(f"获取音乐播放记录失败: {str(e)}", exc_info=True)
             return ResultUtil.fail(msg=f"获取音乐播放记录失败: {str(e)}", data=None)
 
-    async def _update_play_stat_async(self, user_id: str, music_id: int, play_time: Optional[datetime] = None) -> None:
-        """异步更新播放统计表（用户维度 + 歌曲维度）。
+    async def _update_play_stat_async(self, user_id: str, music_id: int,
+                                      play_time: Optional[datetime] = None,
+                                      category_id: Optional[int] = None) -> None:
+        """异步更新播放统计表（用户维度 + 歌曲维度 + 类别维度）。
 
         - 播放记录已经提交，这里失败**不影响播放记录、也不回滚**（只记 warning，靠对账脚本兜底）；
         - 后台任务不能用请求作用域的 Session（请求可能已结束），用独立 SessionLocal；
-        - 两张表在同一个事务里提交，尽量保持一致。
+        - 相关的表在同一个事务里提交，尽量保持一致；
+        - category_id 为空（前端没传，比如从搜索/收藏夹播放）时**不写**两张类别统计表。
         """
         session = None
         try:
@@ -493,8 +496,11 @@ class MusicService:
             repository = MusicRepository(session)
             repository.increment_music_user_play_stat(user_id, music_id, play_time)
             repository.increment_music_play_stat(music_id, play_time)
+            if category_id and category_id > 0:
+                repository.increment_category_play_stat(category_id, play_time)
+                repository.increment_music_user_category_play_stat(user_id, category_id, play_time)
             session.commit()
-            logger.info(f"[MusicService] 播放统计已更新: user_id={user_id}, music_id={music_id}")
+            logger.info(f"[MusicService] 播放统计已更新: user_id={user_id}, music_id={music_id}, category_id={category_id}")
         except Exception as e:
             if session:
                 session.rollback()
@@ -544,10 +550,12 @@ class MusicService:
                 return ResultUtil.fail(msg="插入播放记录失败", data=None)
 
             # 播放统计表异步更新：不阻塞响应、失败只记 warning，不影响已插入的播放记录（不回滚）
+            # categoryId 可选：前端传了才更新类别维度统计表
             asyncio.create_task(self._update_play_stat_async(
                 user_id=user_id,
                 music_id=record_data.musicId,
-                play_time=getattr(result, "create_time", None)
+                play_time=getattr(result, "create_time", None),
+                category_id=getattr(record_data, "categoryId", None)
             ))
 
             return ResultUtil.success(
