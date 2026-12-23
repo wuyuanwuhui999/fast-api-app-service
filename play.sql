@@ -11,7 +11,7 @@
  Target Server Version : 90600 (9.6.0)
  File Encoding         : 65001
 
- Date: 16/12/2026 21:57:45
+ Date: 24/12/2026 07:25:14
 */
 
 SET NAMES utf8mb4;
@@ -513,7 +513,7 @@ CREATE TABLE `login_log` (
   PRIMARY KEY (`id`),
   KEY `idx_user_id` (`user_id`),
   KEY `idx_create_time` (`create_time`)
-) ENGINE=InnoDB AUTO_INCREMENT=687 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='登录日志表';
+) ENGINE=InnoDB AUTO_INCREMENT=815 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='登录日志表';
 
 -- ----------------------------
 -- Table structure for movie
@@ -822,7 +822,7 @@ CREATE TABLE `music` (
   `local_preview_url` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '本地试听地址（非会员播放这个）',
   PRIMARY KEY (`id`) USING BTREE,
   KEY `idx_need_vip` (`need_vip`)
-) ENGINE=InnoDB AUTO_INCREMENT=124898 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci ROW_FORMAT=DYNAMIC COMMENT='音乐主表id';
+) ENGINE=InnoDB AUTO_INCREMENT=125492 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci ROW_FORMAT=DYNAMIC COMMENT='音乐主表id';
 
 -- ----------------------------
 -- Table structure for music_author_category
@@ -849,7 +849,7 @@ CREATE TABLE `music_author_like` (
   `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   `user_id` varchar(255) CHARACTER SET utf8mb3 COLLATE utf8mb3_general_ci DEFAULT NULL COMMENT '用户id',
   PRIMARY KEY (`id`) USING BTREE,
-  UNIQUE KEY `uk_author_user` (`author_id`,`user_id`) USING BTREE
+  UNIQUE KEY `uk_author_user` (`author_id`,`user_id`)
 ) ENGINE=InnoDB AUTO_INCREMENT=242 DEFAULT CHARSET=utf8mb3 ROW_FORMAT=DYNAMIC COMMENT='用户喜欢的歌手';
 
 -- ----------------------------
@@ -871,7 +871,7 @@ CREATE TABLE `music_authors` (
   `create_time` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP COMMENT '创建时间',
   `update_time` datetime DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP COMMENT '修改时间',
   PRIMARY KEY (`id`) USING BTREE
-) ENGINE=InnoDB AUTO_INCREMENT=5557 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci ROW_FORMAT=DYNAMIC COMMENT='歌手表';
+) ENGINE=InnoDB AUTO_INCREMENT=6032 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci ROW_FORMAT=DYNAMIC COMMENT='歌手表';
 
 -- ----------------------------
 -- Table structure for music_category
@@ -886,20 +886,6 @@ CREATE TABLE `music_category` (
   `update_time` datetime DEFAULT NULL COMMENT '更新书剑',
   PRIMARY KEY (`id`) USING BTREE
 ) ENGINE=InnoDB AUTO_INCREMENT=103 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci ROW_FORMAT=DYNAMIC COMMENT='歌曲分类名称表';
-
--- ----------------------------
--- Table structure for music_category_relation
--- ----------------------------
-DROP TABLE IF EXISTS `music_category_relation`;
-CREATE TABLE `music_category_relation` (
-  `id` int NOT NULL AUTO_INCREMENT COMMENT '主键',
-  `music_id` int DEFAULT NULL COMMENT '音乐id',
-  `category_id` int DEFAULT NULL COMMENT '类型id',
-  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
-  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
-  PRIMARY KEY (`id`) USING BTREE,
-  UNIQUE KEY `uk_category_music` (`category_id`,`music_id`) USING BTREE
-) ENGINE=InnoDB AUTO_INCREMENT=2891 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci ROW_FORMAT=DYNAMIC COMMENT='歌曲分类表';
 
 -- ----------------------------
 -- Table structure for music_category_play_stat
@@ -917,20 +903,18 @@ CREATE TABLE `music_category_play_stat` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='歌曲类别播放统计表（每个类别的播放总次数，用于类别热度/排行）';
 
 -- ----------------------------
--- Table structure for music_user_category_play_stat
+-- Table structure for music_category_relation
 -- ----------------------------
-DROP TABLE IF EXISTS `music_user_category_play_stat`;
-CREATE TABLE `music_user_category_play_stat` (
-  `user_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '用户id',
-  `category_id` int NOT NULL COMMENT '音乐分类id（前端播放时上报的类别）',
-  `play_count` int unsigned NOT NULL DEFAULT '0' COMMENT '该用户在该类别的播放总次数',
-  `first_play_time` datetime DEFAULT NULL COMMENT '首次播放时间',
-  `last_play_time` datetime DEFAULT NULL COMMENT '最近播放时间',
-  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-  `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
-  PRIMARY KEY (`user_id`,`category_id`),
-  KEY `idx_user_last` (`user_id`,`last_play_time`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='用户类别播放统计表（每用户每类别的播放次数，用于个人类别偏好）';
+DROP TABLE IF EXISTS `music_category_relation`;
+CREATE TABLE `music_category_relation` (
+  `id` int NOT NULL AUTO_INCREMENT COMMENT '主键',
+  `music_id` int DEFAULT NULL COMMENT '音乐id',
+  `category_id` int DEFAULT NULL COMMENT '类型id',
+  `create_time` datetime DEFAULT NULL COMMENT '创建时间',
+  `update_time` datetime DEFAULT NULL COMMENT '更新时间',
+  PRIMARY KEY (`id`) USING BTREE,
+  UNIQUE KEY `uk_category_music` (`category_id`,`music_id`)
+) ENGINE=InnoDB AUTO_INCREMENT=3622 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci ROW_FORMAT=DYNAMIC COMMENT='歌曲分类表';
 
 -- ----------------------------
 -- Table structure for music_circle
@@ -1068,7 +1052,7 @@ CREATE TABLE `music_like` (
   `update_time` datetime DEFAULT NULL COMMENT '更新时间',
   `user_id` varchar(255) CHARACTER SET utf8mb3 COLLATE utf8mb3_general_ci DEFAULT NULL COMMENT '用户id',
   PRIMARY KEY (`id`) USING BTREE,
-  UNIQUE KEY `uk_music_user` (`music_id`,`user_id`) USING BTREE
+  UNIQUE KEY `uk_music_user` (`music_id`,`user_id`)
 ) ENGINE=InnoDB AUTO_INCREMENT=292 DEFAULT CHARSET=utf8mb3 ROW_FORMAT=DYNAMIC;
 
 -- ----------------------------
@@ -1104,7 +1088,7 @@ CREATE TABLE `music_record` (
   KEY `idx_user_music_time` (`user_id`,`music_id`,`create_time`),
   KEY `idx_music_time` (`music_id`,`create_time`),
   KEY `idx_create_time` (`create_time`)
-) ENGINE=InnoDB AUTO_INCREMENT=2005257 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci ROW_FORMAT=DYNAMIC;
+) ENGINE=InnoDB AUTO_INCREMENT=2005391 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci ROW_FORMAT=DYNAMIC;
 
 -- ----------------------------
 -- Table structure for music_search_sql
@@ -1124,7 +1108,23 @@ CREATE TABLE `music_search_sql` (
   `update_time` datetime DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_keyword_user` (`keyword`(255),`user_id`)
-) ENGINE=InnoDB AUTO_INCREMENT=17 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='智能搜索SQL缓存表';
+) ENGINE=InnoDB AUTO_INCREMENT=19 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='智能搜索SQL缓存表';
+
+-- ----------------------------
+-- Table structure for music_user_category_play_stat
+-- ----------------------------
+DROP TABLE IF EXISTS `music_user_category_play_stat`;
+CREATE TABLE `music_user_category_play_stat` (
+  `user_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '用户id',
+  `category_id` int NOT NULL COMMENT '音乐分类id（前端播放时上报的类别）',
+  `play_count` int unsigned NOT NULL DEFAULT '0' COMMENT '该用户在该类别的播放总次数',
+  `first_play_time` datetime DEFAULT NULL COMMENT '首次播放时间',
+  `last_play_time` datetime DEFAULT NULL COMMENT '最近播放时间',
+  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (`user_id`,`category_id`),
+  KEY `idx_user_last` (`user_id`,`last_play_time`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='用户类别播放统计表（每用户每类别的播放次数，用于个人类别偏好）';
 
 -- ----------------------------
 -- Table structure for music_user_play_stat
@@ -1141,74 +1141,6 @@ CREATE TABLE `music_user_play_stat` (
   PRIMARY KEY (`user_id`,`music_id`),
   KEY `idx_user_last` (`user_id`,`last_play_time`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='用户播放记录统计表（每用户每首歌的播放次数，music_record 的汇总）';
-
--- ----------------------------
--- Table structure for user_vip
--- ----------------------------
-DROP TABLE IF EXISTS `user_vip`;
-CREATE TABLE `user_vip` (
-  `id` int NOT NULL AUTO_INCREMENT COMMENT '主键',
-  `user_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '用户ID（对应 user.id）',
-  `vip_level` tinyint NOT NULL DEFAULT '1' COMMENT '会员等级（预留：1=普通会员）',
-  `start_time` datetime NOT NULL COMMENT '本段会员起始时间（首次开通时间）',
-  `expire_time` datetime NOT NULL COMMENT '会员到期时间（is_forever=1 时约定为 9999-12-31 23:59:59）',
-  `is_forever` tinyint NOT NULL DEFAULT '0' COMMENT '是否永久会员：1=永久 0=按时长',
-  `last_package_id` int DEFAULT NULL COMMENT '最近一次购买的套餐ID（vip_package.id）',
-  `last_order_no` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '最近一次订单号（vip_order.order_no）',
-  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-  `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_user` (`user_id`),
-  KEY `idx_expire_time` (`expire_time`)
-) ENGINE=InnoDB AUTO_INCREMENT=37 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='用户会员表（一人一条，是否有效只看 expire_time > now()）';
-
--- ----------------------------
--- Table structure for vip_order
--- ----------------------------
-DROP TABLE IF EXISTS `vip_order`;
-CREATE TABLE `vip_order` (
-  `id` int NOT NULL AUTO_INCREMENT COMMENT '主键',
-  `order_no` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '订单号（唯一，业务生成）',
-  `user_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '用户ID',
-  `package_id` int NOT NULL COMMENT '套餐ID（vip_package.id）',
-  `package_name` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '套餐名称快照（套餐改名不影响历史订单）',
-  `price` decimal(10,2) NOT NULL COMMENT '支付金额快照（元）',
-  `duration_days` int NOT NULL COMMENT '本单增加的会员天数快照（forever=0）',
-  `pay_status` tinyint NOT NULL DEFAULT '0' COMMENT '支付状态：0=待支付 1=已支付 2=已取消 3=已退款',
-  `pay_type` varchar(16) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '支付方式：alipay/wechat/mock',
-  `pay_time` datetime DEFAULT NULL COMMENT '支付时间',
-  `transaction_id` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '第三方交易号（对账用）',
-  `vip_start_time` datetime DEFAULT NULL COMMENT '本单产生的会员起始时间',
-  `vip_expire_time` datetime DEFAULT NULL COMMENT '本单生效后的会员到期时间',
-  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-  `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_order_no` (`order_no`),
-  KEY `idx_user_create` (`user_id`,`create_time`),
-  KEY `idx_pay_status` (`pay_status`)
-) ENGINE=InnoDB AUTO_INCREMENT=20 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='音乐会员订单表（开通/续费记录，含套餐与价格快照）';
-
--- ----------------------------
--- Table structure for vip_package
--- ----------------------------
-DROP TABLE IF EXISTS `vip_package`;
-CREATE TABLE `vip_package` (
-  `id` int NOT NULL AUTO_INCREMENT COMMENT '主键',
-  `name` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '套餐名称（月卡/季卡/年卡/连续包月...）',
-  `package_type` varchar(16) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'duration' COMMENT '套餐类型：duration=时长套餐，forever=永久',
-  `price` decimal(10,2) NOT NULL COMMENT '现价（元）',
-  `original_price` decimal(10,2) DEFAULT NULL COMMENT '原价（划线价，可空）',
-  `duration_days` int NOT NULL DEFAULT '30' COMMENT '有效天数（forever 填 0）',
-  `description` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '套餐说明（一句话卖点）',
-  `benefit` varchar(500) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '权益说明（JSON 数组，如 ["会员专享歌曲","无损音质"]）',
-  `is_recommend` tinyint NOT NULL DEFAULT '0' COMMENT '是否推荐：1=推荐（前端高亮） 0=否',
-  `sort` int NOT NULL DEFAULT '0' COMMENT '排序，越小越靠前',
-  `status` tinyint NOT NULL DEFAULT '1' COMMENT '状态：1=上架 0=下架',
-  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-  `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
-  PRIMARY KEY (`id`),
-  KEY `idx_status_sort` (`status`,`sort`)
-) ENGINE=InnoDB AUTO_INCREMENT=4 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='音乐会员套餐表';
 
 -- ----------------------------
 -- Table structure for prompt
@@ -1383,4 +1315,70 @@ CREATE TABLE `user` (
   `permission` int DEFAULT '0' COMMENT '权限大小'
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci ROW_FORMAT=DYNAMIC COMMENT='用户表';
 
-SET FOREIGN_KEY_CHECKS = 1;
+-- ----------------------------
+-- Table structure for user_vip
+-- ----------------------------
+DROP TABLE IF EXISTS `user_vip`;
+CREATE TABLE `user_vip` (
+  `id` int NOT NULL AUTO_INCREMENT COMMENT '主键',
+  `user_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '用户ID（对应 user.id）',
+  `vip_level` tinyint NOT NULL DEFAULT '1' COMMENT '会员等级（预留：1=普通会员）',
+  `start_time` datetime NOT NULL COMMENT '本段会员起始时间（首次开通时间）',
+  `expire_time` datetime NOT NULL COMMENT '会员到期时间（is_forever=1 时约定为 9999-12-31 23:59:59）',
+  `is_forever` tinyint NOT NULL DEFAULT '0' COMMENT '是否永久会员：1=永久 0=按时长',
+  `last_package_id` int DEFAULT NULL COMMENT '最近一次购买的套餐ID（music_vip_package.id）',
+  `last_order_no` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '最近一次订单号（music_vip_order.order_no）',
+  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_user` (`user_id`),
+  KEY `idx_expire_time` (`expire_time`)
+) ENGINE=InnoDB AUTO_INCREMENT=107 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='用户会员表（一人一条，是否有效只看 expire_time > now()）';
+
+-- ----------------------------
+-- Table structure for vip_order
+-- ----------------------------
+DROP TABLE IF EXISTS `vip_order`;
+CREATE TABLE `vip_order` (
+  `id` int NOT NULL AUTO_INCREMENT COMMENT '主键',
+  `order_no` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '订单号（唯一，业务生成）',
+  `user_id` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '用户ID',
+  `package_id` int NOT NULL COMMENT '套餐ID（music_vip_package.id）',
+  `package_name` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '套餐名称快照（套餐改名不影响历史订单）',
+  `price` decimal(10,2) NOT NULL COMMENT '支付金额快照（元）',
+  `duration_days` int NOT NULL COMMENT '本单增加的会员天数快照（forever=0）',
+  `pay_status` tinyint NOT NULL DEFAULT '0' COMMENT '支付状态：0=待支付 1=已支付 2=已取消 3=已退款',
+  `pay_type` varchar(16) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '支付方式：alipay/wechat/mock',
+  `pay_time` datetime DEFAULT NULL COMMENT '支付时间',
+  `transaction_id` varchar(64) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '第三方交易号（对账用）',
+  `vip_start_time` datetime DEFAULT NULL COMMENT '本单产生的会员起始时间',
+  `vip_expire_time` datetime DEFAULT NULL COMMENT '本单生效后的会员到期时间',
+  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_order_no` (`order_no`),
+  KEY `idx_user_create` (`user_id`,`create_time`),
+  KEY `idx_pay_status` (`pay_status`)
+) ENGINE=InnoDB AUTO_INCREMENT=73 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='音乐会员订单表（开通/续费记录，含套餐与价格快照）';
+
+-- ----------------------------
+-- Table structure for vip_package
+-- ----------------------------
+DROP TABLE IF EXISTS `vip_package`;
+CREATE TABLE `vip_package` (
+  `id` int NOT NULL AUTO_INCREMENT COMMENT '主键',
+  `name` varchar(64) COLLATE utf8mb4_general_ci NOT NULL COMMENT '套餐名称（月卡/季卡/年卡/连续包月...）',
+  `package_type` varchar(16) COLLATE utf8mb4_general_ci NOT NULL DEFAULT 'duration' COMMENT '套餐类型：duration=时长套餐，forever=永久',
+  `price` decimal(10,2) NOT NULL COMMENT '现价（元）',
+  `original_price` decimal(10,2) DEFAULT NULL COMMENT '原价（划线价，可空）',
+  `duration_days` int NOT NULL DEFAULT '30' COMMENT '有效天数（forever 填 0）',
+  `description` varchar(255) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '套餐说明（一句话卖点）',
+  `benefit` varchar(500) COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '权益说明（JSON 数组，如 ["会员专享歌曲","无损音质"]）',
+  `is_recommend` tinyint NOT NULL DEFAULT '0' COMMENT '是否推荐：1=推荐（前端高亮） 0=否',
+  `sort` int NOT NULL DEFAULT '0' COMMENT '排序，越小越靠前',
+  `status` tinyint NOT NULL DEFAULT '1' COMMENT '状态：1=上架 0=下架',
+  `create_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `update_time` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (`id`),
+  KEY `idx_status_sort` (`status`,`sort`)
+) ENGINE=InnoDB AUTO_INCREMENT=4 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='音乐会员套餐表';
