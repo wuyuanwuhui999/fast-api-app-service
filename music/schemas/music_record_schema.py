@@ -29,6 +29,7 @@ class MusicRecordResponseSchema(BaseModel):
     """音乐播放记录响应Schema"""
     id: int = Field(..., description="记录ID")
     music_id: int = Field(..., description="音乐ID")
+    category_id: Optional[int] = Field(None, description="播放时所在类别id（未传为 null）")
     user_id: str = Field(..., description="用户ID")
     platform: Optional[str] = Field(None, description="播放平台")
     version: Optional[str] = Field(None, description="App版本号")

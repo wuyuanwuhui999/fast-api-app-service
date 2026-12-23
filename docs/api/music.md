@@ -193,7 +193,7 @@
 ### 10. 插入播放记录
 - 接口：`POST /service/music/insertMusicRecord`
 - 入参：`X-User-Id`（Header）+ Body（InsertMusicRecordSchema：`musicId`、`categoryId`(可选)、`platform`、`version`、`device`）
-- `categoryId`：播放时所在类别的 id（前端从分类列表进来播放时带上；**不传则不写类别统计表**，搜索/收藏夹等场景不传）
+- `categoryId`：播放时所在类别的 id（前端从分类列表进来播放时带上）——**会同时写入 `music_record.category_id`**，不传则该列为 NULL 且**不写**两张类别统计表（搜索/收藏夹等场景不传）
 - 出参：ResultEntity，data 为新增记录 ID
 - 出参示例：
 ```json
@@ -626,6 +626,7 @@
 |------|------|-----|------|------|
 | id | int | 否 | 主键 | 主键 |
 | music_id | int | 是 |  | 音乐id |
+| category_id | int | 是 |  | 播放时所在类别id（前端 `insertMusicRecord` 传了就写，不传存 NULL；历史数据全为 NULL） |
 | user_id | varchar(64) | 是 |  | 用户id |
 | platform | varchar(255) | 是 |  | 平台 |
 | device | varchar(255) | 是 |  | 设备型号 |
@@ -634,6 +635,7 @@
 | version | varchar(255) | 是 |  | app版本 |
 
 > 索引：`idx_user_music_time(user_id, music_id, create_time)`、`idx_music_time(music_id, create_time)`、`idx_create_time(create_time)`；`create_time` 默认 `CURRENT_TIMESTAMP`，插入时显式写入（避免历史数据 NULL 影响时间统计）。
+> `category_id`：仅记录「这次播放来自哪个分类列表」，没有分类概念的入口（搜索/收藏夹/歌手页/猜你喜欢）为 NULL；类别维度统计见下方 `music_category_play_stat` / `music_user_category_play_stat`（异步双写，同样只有传了 `categoryId` 才写）。
 > 播放次数统计见下方 `music_user_play_stat` / `music_play_stat`（异步双写）。
 
 ### 8. music_author_category（音乐歌手分类）

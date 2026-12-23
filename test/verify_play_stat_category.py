@@ -130,7 +130,19 @@ try:
     ck("music_category_play_stat 再 +1", wait_change(lambda: cat_stat(), cat_b) == cat_b + 1, cat_stat())
     ck("music_user_category_play_stat 再 +1", wait_change(lambda: user_cat_stat(), ucat_b) == ucat_b + 1, user_cat_stat())
 
-    print("5) 歌曲维度统计仍正常（顺带回归）")
+    print("5) music_record.category_id 落库：传了就写，没传就 NULL")
+    vals = mysql(f"select group_concat(ifnull(category_id,'NULL') order by id) from music_record where user_id='{TEST_UID}'")
+    parts = vals.split(",") if vals else []
+    ck("插入了 3 条播放记录", len(parts) == 3, len(parts))
+    ck("其中 2 条（带 categoryId）category_id 有值", sum(1 for x in parts if x != "NULL") == 2, vals)
+    ck("其中 1 条（未传 categoryId）category_id 为 NULL", parts.count("NULL") == 1, vals)
+    ck("带 categoryId 的记录 category_id 就是传入的类别", mysql(
+        f"select count(*) from music_record where user_id='{TEST_UID}' and category_id={CATEGORY_ID}") == "2",
+       mysql(f"select group_concat(ifnull(category_id,'NULL')) from music_record where user_id='{TEST_UID}'"))
+    ck("历史数据 category_id 仍是 NULL（本轮未改动历史行）",
+       mysql("select count(*) from music_record where id < (select min(id) from music_record where user_id='" + TEST_UID + "') and category_id is not null") == "0")
+
+    print("6) 歌曲维度统计仍正常（顺带回归）")
     ck("music_record 已写入 3 条（2 带类别 + 1 不带）",
        mysql(f"select count(*) from music_record where user_id='{TEST_UID}'") == "3",
        mysql(f"select count(*) from music_record where user_id='{TEST_UID}'"))

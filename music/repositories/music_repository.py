@@ -860,7 +860,8 @@ class MusicRepository:
         user_id: str,
         platform: Optional[str] = None,
         version: Optional[str] = None,
-        device: Optional[str] = None
+        device: Optional[str] = None,
+        category_id: Optional[int] = None
     ) -> Optional[MusicRecordResponseSchema]:
         """
         插入音乐播放记录
@@ -871,6 +872,7 @@ class MusicRepository:
             platform: 播放平台（可选）
             version: App版本号（可选）
             device: 设备型号（可选）
+            category_id: 播放时所在类别id（可选；前端没传就存 NULL）
 
         Returns:
             Optional[MusicRecordResponseSchema]: 创建的记录，失败返回None
@@ -880,6 +882,8 @@ class MusicRepository:
             now = datetime.now()
             db_record = MusicRecordModel(
                 music_id=music_id,
+                # 前端从分类列表播放时会传 category_id；没传就存 NULL（历史数据也全是 NULL）
+                category_id=category_id if (category_id and category_id > 0) else None,
                 user_id=user_id,
                 platform=platform,
                 version=version,

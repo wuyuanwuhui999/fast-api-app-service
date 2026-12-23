@@ -19,6 +19,7 @@ class MusicRecordModel(Base):
     id = Column(Integer, primary_key=True, autoincrement=True, comment="主键")
     user_id = Column(String(32), nullable=False, comment="用户ID")
     music_id = Column(Integer, nullable=False, comment="音乐ID")
+    category_id = Column(Integer, nullable=True, comment="播放时所在类别id（前端上报；搜索/收藏夹等未传时为 NULL）")
     platform = Column(String(50), nullable=True, comment="播放平台")
     version = Column(String(20), nullable=True, comment="App版本号")
     device = Column(String(100), nullable=True, comment="设备型号")

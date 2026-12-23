@@ -543,7 +543,8 @@ class MusicService:
                 user_id=user_id,
                 platform=record_data.platform,
                 version=record_data.version,
-                device=record_data.device
+                device=record_data.device,
+                category_id=getattr(record_data, "categoryId", None)
             )
 
             if not result:

@@ -1093,6 +1093,7 @@ DROP TABLE IF EXISTS `music_record`;
 CREATE TABLE `music_record` (
   `id` int NOT NULL AUTO_INCREMENT COMMENT '主键',
   `music_id` int DEFAULT NULL COMMENT '音乐id',
+  `category_id` int DEFAULT NULL COMMENT '播放时所在类别id（前端上报；搜索/收藏夹等未传时为 NULL）',
   `user_id` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '用户id',
   `platform` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '平台',
   `device` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci DEFAULT NULL COMMENT '设备型号',
