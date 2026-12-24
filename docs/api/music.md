@@ -24,6 +24,7 @@
 | DELETE | /service/music/deleteFavoriteAuthor/{authorId} | 取消收藏歌手 | 需 |
 | GET | /service/music/getMusicRecord | 播放记录 | 需 |
 | POST | /service/music/insertMusicRecord | 插入播放记录 | 需 |
+| POST | /service/music/updateMusicRecordPlayDuration | 上报播放时长 | 需 |
 | POST | /service/music/insertMusicLike/{id} | 点赞音乐 | 需 |
 | DELETE | /service/music/deleteMusicLike/{id} | 取消点赞音乐 | 需 |
 | GET | /service/music/getMusicLike | 点赞的音乐 | 需 |
@@ -194,13 +195,47 @@
 - 接口：`POST /service/music/insertMusicRecord`
 - 入参：`X-User-Id`（Header）+ Body（InsertMusicRecordSchema：`musicId`、`categoryId`(可选)、`platform`、`version`、`device`）
 - `categoryId`：播放时所在类别的 id（前端从分类列表进来播放时带上）——**会同时写入 `music_record.category_id`**，不传则该列为 NULL 且**不写**两张类别统计表（搜索/收藏夹等场景不传）
-- 出参：ResultEntity，data 为新增记录 ID
+- 出参：ResultEntity，**data 为插入的播放记录**（前端从 `data.id` 拿 `music_record.id`，播放结束 / 切歌 / 退出 App 时上报播放时长用）
 - 出参示例：
 ```json
 {
-  "data": 1,
+  "data": {
+    "id": 12345,
+    "musicId": 2,
+    "categoryId": 1,
+    "playDuration": 0,
+    "userId": "f71d6c016fa94cd29f9db53f71ec7b62",
+    "platform": "Android",
+    "version": "2.5.1",
+    "device": "Xiaomi11",
+    "createTime": "2026-12-24 07:25:00",
+    "updateTime": "2026-12-24 07:25:00"
+  },
   "status": "SUCCESS",
-  "msg": null,
+  "msg": "播放记录添加成功",
+  "total": null,
+  "token": null
+}
+```
+
+### 10.1 上报播放时长
+- 接口：`POST /service/music/updateMusicRecordPlayDuration`
+- 入参：`X-User-Id`（Header）+ Body（UpdateMusicRecordDurationSchema：`recordId`、`playDuration`）
+  - `recordId`：`insertMusicRecord` 返回的 `data.id`（**必须按记录粒度上报**，同一首歌多次播放是不同 record）
+  - `playDuration`：本次实际播放时长（秒，不含暂停）
+- 出参：ResultEntity，data 为 `{ recordId, playDuration, addedDuration }`
+- 语义：
+  - **覆盖式 + 只增不减**：服务端取 `max(旧值, 新值)`；重复上报同值/更小值幂等返回（`addedDuration=0`，`msg=播放时长已是最新`），不重复统计
+  - 差值 `delta = 新值 - 旧值` 会**异步**累加到 4 张统计表的 `total_play_duration`（**不动 `play_count`**）；`categoryId` 为空时只更新「用户×歌」「歌」两张表
+  - 上限：`playDuration` 不超过 `music.duration`（歌曲总时长，秒），超过会被截断
+  - 统计更新失败只记 warning，不回滚明细更新（与 `insertMusicRecord` 一致）
+- 调用时机（前端）：**播放完成 / 切歌 / 退出 App**；播放中不需要心跳上报
+- 出参示例：
+```json
+{
+  "data": { "recordId": 12345, "playDuration": 180, "addedDuration": 180 },
+  "status": "SUCCESS",
+  "msg": "播放时长已更新",
   "total": null,
   "token": null
 }
@@ -627,6 +662,7 @@
 | id | int | 否 | 主键 | 主键 |
 | music_id | int | 是 |  | 音乐id |
 | category_id | int | 是 |  | 播放时所在类别id（前端 `insertMusicRecord` 传了就写，不传存 NULL；历史数据全为 NULL） |
+| play_duration | int unsigned | 否 |  | 本次播放时长（秒；`updateMusicRecordPlayDuration` 上报，未上报为 0） |
 | user_id | varchar(64) | 是 |  | 用户id |
 | platform | varchar(255) | 是 |  | 平台 |
 | device | varchar(255) | 是 |  | 设备型号 |
@@ -683,6 +719,7 @@
 - 播放记录接口 `insertMusicRecord`：**同步**插入 `music_record`（唯一事实来源），**异步**更新统计表（用户×歌 / 歌 / 类别×歌 / 用户×类别，后两张只有传了 `categoryId` 才写）；
   统计失败只记 warning，**不回滚播放记录**，也不影响接口返回
 - 同一首歌重复播放上报几次就计几次（不做去重）
+- 播放时长：`insertMusicRecord` 时 `play_count +1`（`total_play_duration` 不变），`updateMusicRecordPlayDuration` 时只把差值累加到 `total_play_duration`（`play_count` 不变）；平均播放时长 ≈ `total_play_duration / play_count`
 - 统计更新用原子 UPSERT（`ON DUPLICATE KEY UPDATE play_count = play_count + 1`），同时刷新
   `last_play_time` / `update_time`；`first_play_time` 只在首次写入时赋值
 - 读「我听了几次」：`music_user_play_stat` 主键 `(user_id, music_id)` 直接命中，不需要扫原始表
@@ -696,6 +733,7 @@
 | user_id | varchar(64) | 否 | 主键 | 用户id |
 | music_id | int | 否 | 主键 | 音乐id |
 | play_count | int unsigned | 否 |  | 该用户播放该歌曲的总次数 |
+| total_play_duration | bigint unsigned | 否 |  | 累计播放时长（秒；上报播放时长时按差值累加） |
 | first_play_time | datetime | 是 |  | 首次播放时间 |
 | last_play_time | datetime | 是 |  | 最近播放时间（索引 idx_user_last） |
 | create_time | datetime | 否 |  | 创建时间 |
@@ -707,6 +745,7 @@
 |------|------|-----|------|------|
 | music_id | int | 否 | 主键 | 音乐id |
 | play_count | bigint unsigned | 否 | 索引 | 该歌曲的播放总次数（idx_play_count，用于排名） |
+| total_play_duration | bigint unsigned | 否 |  | 累计播放时长（秒；上报播放时长时按差值累加） |
 | first_play_time | datetime | 是 |  | 首次播放时间 |
 | last_play_time | datetime | 是 |  | 最近播放时间 |
 | create_time | datetime | 否 |  | 创建时间 |
@@ -720,6 +759,7 @@
 |------|------|-----|------|------|
 | category_id | int | 否 | 主键 | 音乐分类id（前端播放时上报的类别） |
 | play_count | bigint unsigned | 否 | 索引 idx_play_count | 该类别播放总次数 |
+| total_play_duration | bigint unsigned | 否 |  | 累计播放时长（秒；上报播放时长时按差值累加） |
 | first_play_time | datetime | 是 |  | 首次播放时间 |
 | last_play_time | datetime | 是 |  | 最近播放时间 |
 | create_time | datetime | 否 |  | 创建时间 |
@@ -732,6 +772,7 @@
 | user_id | varchar(64) | 否 | 主键 | 用户id |
 | category_id | int | 否 | 主键 | 音乐分类id |
 | play_count | int unsigned | 否 |  | 该用户在该类别的播放总次数 |
+| total_play_duration | bigint unsigned | 否 |  | 累计播放时长（秒；上报播放时长时按差值累加） |
 | first_play_time | datetime | 是 |  | 首次播放时间 |
 | last_play_time | datetime | 是 |  | 最近播放时间（索引 idx_user_last） |
 | create_time | datetime | 否 |  | 创建时间 |

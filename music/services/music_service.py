@@ -559,14 +559,116 @@ class MusicService:
                 category_id=getattr(record_data, "categoryId", None)
             ))
 
+            # 返回插入的完整记录（前端从 data.id 拿 music_record.id，播放结束/切歌/退App 时上报时长用）
+            record_data_dict = {
+                "id": result.id,
+                "music_id": result.music_id,
+                "category_id": result.category_id,
+                "play_duration": result.play_duration,
+                "user_id": result.user_id,
+                "platform": result.platform,
+                "version": result.version,
+                "device": result.device,
+                "create_time": result.create_time.strftime("%Y-%m-%d %H:%M:%S") if result.create_time else None,
+                "update_time": result.update_time.strftime("%Y-%m-%d %H:%M:%S") if result.update_time else None,
+            }
             return ResultUtil.success(
-                data=result.id,
+                data=record_data_dict,
                 msg="播放记录添加成功"
             )
 
         except Exception as e:
             logger.error(f"添加音乐播放记录失败: {str(e)}", exc_info=True)
             return ResultUtil.fail(msg=f"添加播放记录失败: {str(e)}", data=None)
+
+    async def update_music_record_play_duration(self, user_id: str, record_id: int,
+                                                play_duration: int) -> ResultEntity:
+        """上报播放时长（播完 / 切歌 / 退出 App 时调用，用 insertMusicRecord 返回的 recordId）。
+
+        - 覆盖式：只增不减（内部取 max(旧值, 新值)），重复上报同值幂等（delta=0 不更新统计）；
+        - 差值 delta 异步累加到 4 张统计表的 total_play_duration（不动 play_count）；
+        - 上限：不超过 music.duration（若 > 0），防前端 bug / 恶意上报。
+        """
+        try:
+            if not user_id:
+                return ResultUtil.fail(msg="用户ID不能为空", data=None)
+            if not record_id or record_id <= 0:
+                return ResultUtil.fail(msg="播放记录ID不能为空", data=None)
+            if play_duration is None or play_duration < 0:
+                return ResultUtil.fail(msg="播放时长不能为负数", data=None)
+
+            # 行锁读旧值（SELECT ... FOR UPDATE），同一 record 并发上报时串行化
+            record = self.music_repository.get_music_record_for_update(record_id, user_id)
+            if not record:
+                self.db.rollback()
+                return ResultUtil.fail(msg=f"播放记录不存在: recordId={record_id}", data=None)
+
+            old_duration = int(record["play_duration"] or 0)
+            new_duration = int(play_duration)
+
+            # 上限：不超过歌曲总时长（music.duration，秒）
+            music_total = self.music_repository.get_music_total_duration(record["music_id"])
+            if music_total and music_total > 0 and new_duration > music_total:
+                new_duration = music_total
+
+            # 只增不减：重复上报同值/更小值直接幂等返回
+            if new_duration <= old_duration:
+                self.db.rollback()
+                return ResultUtil.success(
+                    data={"record_id": record_id, "play_duration": old_duration, "added_duration": 0},
+                    msg="播放时长已是最新"
+                )
+
+            delta = new_duration - old_duration
+            self.music_repository.update_music_record_play_duration(record_id, new_duration)
+            self.db.commit()
+
+            # 统计表异步累加时长：不阻塞响应、失败只记 warning，不影响明细更新（不回滚）
+            asyncio.create_task(self._update_play_duration_stat_async(
+                user_id=user_id,
+                music_id=record["music_id"],
+                category_id=record["category_id"],
+                duration=delta,
+                play_time=record["create_time"]
+            ))
+
+            return ResultUtil.success(
+                data={"record_id": record_id, "play_duration": new_duration, "added_duration": delta},
+                msg="播放时长已更新"
+            )
+
+        except Exception as e:
+            self.db.rollback()
+            logger.error(f"上报播放时长失败: {str(e)}", exc_info=True)
+            return ResultUtil.fail(msg=f"上报播放时长失败: {str(e)}", data=None)
+
+    async def _update_play_duration_stat_async(self, user_id: str, music_id: int, category_id: Optional[int],
+                                               duration: int, play_time: Optional[datetime] = None) -> None:
+        """异步累加播放时长到 4 张统计表的 total_play_duration（不动 play_count）。
+
+        与 _update_play_stat_async 同一套约定：独立 SessionLocal、失败只 warning、不回滚明细。
+        category_id 为空（播放时没传类别）时只更新「用户×歌」「歌」两张表。
+        """
+        session = None
+        try:
+            session = SessionLocal()
+            repository = MusicRepository(session)
+            repository.increment_music_user_play_stat_duration(user_id, music_id, duration, play_time)
+            repository.increment_music_play_stat_duration(music_id, duration, play_time)
+            if category_id and category_id > 0:
+                repository.increment_category_play_stat_duration(category_id, duration, play_time)
+                repository.increment_music_user_category_play_stat_duration(user_id, category_id, duration, play_time)
+            session.commit()
+            logger.info(f"[MusicService] 播放时长统计已更新: user_id={user_id}, music_id={music_id}, "
+                        f"category_id={category_id}, duration=+{duration}")
+        except Exception as e:
+            if session:
+                session.rollback()
+            logger.warning(f"[MusicService] 播放时长统计更新失败（明细不受影响）: user_id={user_id}, "
+                           f"music_id={music_id}, category_id={category_id}, duration=+{duration}, err={str(e)}")
+        finally:
+            if session:
+                session.close()
 
     async def insert_music_like(
         self,

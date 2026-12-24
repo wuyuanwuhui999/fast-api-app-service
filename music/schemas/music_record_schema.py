@@ -30,6 +30,7 @@ class MusicRecordResponseSchema(BaseModel):
     id: int = Field(..., description="记录ID")
     music_id: int = Field(..., description="音乐ID")
     category_id: Optional[int] = Field(None, description="播放时所在类别id（未传为 null）")
+    play_duration: int = Field(0, description="本次播放时长（秒；未上报为 0）")
     user_id: str = Field(..., description="用户ID")
     platform: Optional[str] = Field(None, description="播放平台")
     version: Optional[str] = Field(None, description="App版本号")
@@ -42,5 +43,20 @@ class MusicRecordResponseSchema(BaseModel):
         populate_by_name=True,
         json_encoders={
             datetime: lambda v: v.strftime("%Y-%m-%d %H:%M:%S") if v else None
+        }
+    )
+
+class UpdateMusicRecordDurationSchema(BaseModel):
+    """上报播放时长请求Schema（播完 / 切歌 / 退出 App 时调用，覆盖式：只增不减）"""
+    recordId: int = Field(..., description="播放记录ID（insertMusicRecord 返回的 id）", alias="recordId")
+    playDuration: int = Field(..., description="本次播放时长（秒）", alias="playDuration")
+
+    model_config = ConfigDict(
+        populate_by_name=True,
+        json_schema_extra={
+            "example": {
+                "recordId": 12345,
+                "playDuration": 180
+            }
         }
     )

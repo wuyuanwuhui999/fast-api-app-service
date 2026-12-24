@@ -6,7 +6,7 @@ from typing import Literal, Optional, List
 from common.utils.result_util import ResultEntity
 from music.schemas.music_favorite_schema import FavoriteDirectoryCreateSchema, FavoriteDirectoryUpdateSchema
 from music.schemas.music_query_schema import MusicQuerySchema
-from music.schemas.music_record_schema import InsertMusicRecordSchema
+from music.schemas.music_record_schema import InsertMusicRecordSchema, UpdateMusicRecordDurationSchema
 from music.services.music_service import MusicService
 
 router = APIRouter(
@@ -338,6 +338,33 @@ async def insert_music_record(
     return await music_service.insert_music_record(
         user_id=current_user_id,
         record_data=record_data
+    )
+
+
+@router.post("/updateMusicRecordPlayDuration", response_model=ResultEntity)
+async def update_music_record_play_duration(
+    duration_data: UpdateMusicRecordDurationSchema,
+    current_user_id: str = Depends(get_user_id_from_header),
+    music_service: MusicService = Depends()
+) -> ResultEntity:
+    """
+    上报播放时长（播完 / 切歌 / 退出 App 时调用）
+
+    用 insertMusicRecord 返回的 data.id 作为 recordId；服务端覆盖式更新 music_record.play_duration
+    （只增不减，重复上报幂等），并把差值异步累加到 4 张统计表的 total_play_duration（不动 play_count）。
+
+    Args:
+        duration_data: 上报参数（recordId, playDuration）
+        current_user_id: 当前登录用户ID（由网关透传）
+        music_service: 音乐服务实例
+
+    Returns:
+        ResultEntity: data 为 recordId / playDuration / addedDuration
+    """
+    return await music_service.update_music_record_play_duration(
+        user_id=current_user_id,
+        record_id=duration_data.recordId,
+        play_duration=duration_data.playDuration
     )
 
 @router.post("/insertMusicLike/{id}", response_model=ResultEntity)

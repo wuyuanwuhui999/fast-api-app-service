@@ -74,6 +74,9 @@ run_case verify_vip_order.py           4012 BASE_URL=http://127.0.0.1:4012
 # 播放类别统计（insertMusicRecord 带 categoryId 时异步 upsert 两张类别统计表）
 run_case verify_play_stat_category.py  4002 BASE_URL=http://127.0.0.1:4002
 
+# 播放时长上报（play_duration 明细 + 4 张统计表 total_play_duration）
+run_case verify_play_duration.py       4002 BASE_URL=http://127.0.0.1:4002
+
 # 可选：full_sql 落库校验（跨语言文本一致性 + 端到端，需网关 4000 与 Spring 仓库）
 if [[ "$RUN_ALL" == "1" ]]; then
   run_case verify_full_sql.py 4000

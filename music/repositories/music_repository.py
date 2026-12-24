@@ -965,6 +965,90 @@ class MusicRepository:
                 update_time = NOW()
         """), {"user_id": user_id, "category_id": category_id, "play_time": play_time})
 
+    # ---------- 播放时长（play_duration / total_play_duration） ----------
+
+    def get_music_record_for_update(self, record_id: int, user_id: str):
+        """按 id + user_id 取播放记录并加行锁（SELECT ... FOR UPDATE），播放时长上报用"""
+        return self.db.execute(text("""
+            SELECT id, music_id, category_id, user_id, play_duration, create_time
+            FROM music_record
+            WHERE id = :record_id AND user_id = :user_id
+            FOR UPDATE
+        """), {"record_id": record_id, "user_id": user_id}).mappings().first()
+
+    def get_music_total_duration(self, music_id: int) -> Optional[int]:
+        """取歌曲总时长（music.duration，秒），上报时长上限校验用"""
+        row = self.db.execute(text("SELECT duration FROM music WHERE id = :music_id"),
+                              {"music_id": music_id}).first()
+        return int(row[0]) if row and row[0] else None
+
+    def update_music_record_play_duration(self, record_id: int, play_duration: int) -> None:
+        """覆盖更新播放记录的播放时长（同时刷新 update_time）"""
+        self.db.execute(text("""
+            UPDATE music_record SET play_duration = :play_duration, update_time = NOW()
+            WHERE id = :record_id
+        """), {"record_id": record_id, "play_duration": play_duration})
+
+    def increment_music_user_play_stat_duration(self, user_id: str, music_id: int, duration: int,
+                                                play_time: Optional[datetime] = None) -> None:
+        """用户维度统计表累加播放时长（不动 play_count）"""
+        play_time = play_time or datetime.now()
+        self.db.execute(text("""
+            INSERT INTO music_user_play_stat
+                (user_id, music_id, play_count, total_play_duration, first_play_time, last_play_time, create_time, update_time)
+            VALUES (:user_id, :music_id, 0, :duration, :play_time, :play_time, NOW(), NOW())
+            ON DUPLICATE KEY UPDATE
+                total_play_duration = total_play_duration + :duration,
+                first_play_time = IF(first_play_time IS NULL, :play_time, first_play_time),
+                last_play_time = IF(last_play_time IS NULL, :play_time, GREATEST(last_play_time, :play_time)),
+                update_time = NOW()
+        """), {"user_id": user_id, "music_id": music_id, "duration": duration, "play_time": play_time})
+
+    def increment_music_play_stat_duration(self, music_id: int, duration: int,
+                                           play_time: Optional[datetime] = None) -> None:
+        """歌曲维度统计表累加播放时长（不动 play_count）"""
+        play_time = play_time or datetime.now()
+        self.db.execute(text("""
+            INSERT INTO music_play_stat
+                (music_id, play_count, total_play_duration, first_play_time, last_play_time, create_time, update_time)
+            VALUES (:music_id, 0, :duration, :play_time, :play_time, NOW(), NOW())
+            ON DUPLICATE KEY UPDATE
+                total_play_duration = total_play_duration + :duration,
+                first_play_time = IF(first_play_time IS NULL, :play_time, first_play_time),
+                last_play_time = IF(last_play_time IS NULL, :play_time, GREATEST(last_play_time, :play_time)),
+                update_time = NOW()
+        """), {"music_id": music_id, "duration": duration, "play_time": play_time})
+
+    def increment_category_play_stat_duration(self, category_id: int, duration: int,
+                                              play_time: Optional[datetime] = None) -> None:
+        """类别维度统计表累加播放时长（不动 play_count）"""
+        play_time = play_time or datetime.now()
+        self.db.execute(text("""
+            INSERT INTO music_category_play_stat
+                (category_id, play_count, total_play_duration, first_play_time, last_play_time, create_time, update_time)
+            VALUES (:category_id, 0, :duration, :play_time, :play_time, NOW(), NOW())
+            ON DUPLICATE KEY UPDATE
+                total_play_duration = total_play_duration + :duration,
+                first_play_time = IF(first_play_time IS NULL, :play_time, first_play_time),
+                last_play_time = IF(last_play_time IS NULL, :play_time, GREATEST(last_play_time, :play_time)),
+                update_time = NOW()
+        """), {"category_id": category_id, "duration": duration, "play_time": play_time})
+
+    def increment_music_user_category_play_stat_duration(self, user_id: str, category_id: int, duration: int,
+                                                         play_time: Optional[datetime] = None) -> None:
+        """用户×类别统计表累加播放时长（不动 play_count）"""
+        play_time = play_time or datetime.now()
+        self.db.execute(text("""
+            INSERT INTO music_user_category_play_stat
+                (user_id, category_id, play_count, total_play_duration, first_play_time, last_play_time, create_time, update_time)
+            VALUES (:user_id, :category_id, 0, :duration, :play_time, :play_time, NOW(), NOW())
+            ON DUPLICATE KEY UPDATE
+                total_play_duration = total_play_duration + :duration,
+                first_play_time = IF(first_play_time IS NULL, :play_time, first_play_time),
+                last_play_time = IF(last_play_time IS NULL, :play_time, GREATEST(last_play_time, :play_time)),
+                update_time = NOW()
+        """), {"user_id": user_id, "category_id": category_id, "duration": duration, "play_time": play_time})
+
     def check_music_exists(self, music_id: int) -> bool:
         """检查音乐是否存在"""
         try:

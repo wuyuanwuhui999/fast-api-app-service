@@ -22,6 +22,7 @@ class UserMusicPlayStatModel(Base):
     user_id = Column(String(64), primary_key=True, comment="用户id")
     music_id = Column(Integer, primary_key=True, comment="音乐id")
     play_count = Column(INTEGER(unsigned=True), nullable=False, default=0, comment="该用户播放该歌曲的总次数")
+    total_play_duration = Column(BIGINT(unsigned=True), nullable=False, default=0, comment="累计播放时长（秒）")
     first_play_time = Column(DateTime, nullable=True, comment="首次播放时间")
     last_play_time = Column(DateTime, nullable=True, comment="最近播放时间")
     create_time = Column(DateTime, nullable=False, comment="创建时间")
@@ -46,6 +47,7 @@ class MusicPlayStatModel(Base):
 
     music_id = Column(Integer, primary_key=True, comment="音乐id")
     play_count = Column(BIGINT(unsigned=True), nullable=False, default=0, comment="该歌曲的播放总次数")
+    total_play_duration = Column(BIGINT(unsigned=True), nullable=False, default=0, comment="累计播放时长（秒）")
     first_play_time = Column(DateTime, nullable=True, comment="首次播放时间")
     last_play_time = Column(DateTime, nullable=True, comment="最近播放时间")
     create_time = Column(DateTime, nullable=False, comment="创建时间")
@@ -73,6 +75,7 @@ class MusicCategoryPlayStatModel(Base):
 
     category_id = Column(Integer, primary_key=True, comment="音乐分类id（前端播放时上报的类别）")
     play_count = Column(BIGINT(unsigned=True), nullable=False, default=0, comment="该类别播放总次数")
+    total_play_duration = Column(BIGINT(unsigned=True), nullable=False, default=0, comment="累计播放时长（秒）")
     first_play_time = Column(DateTime, nullable=True, comment="首次播放时间")
     last_play_time = Column(DateTime, nullable=True, comment="最近播放时间")
     create_time = Column(DateTime, nullable=False, comment="创建时间")
@@ -101,6 +104,7 @@ class UserMusicCategoryPlayStatModel(Base):
     user_id = Column(String(64), primary_key=True, comment="用户id")
     category_id = Column(Integer, primary_key=True, comment="音乐分类id（前端播放时上报的类别）")
     play_count = Column(INTEGER(unsigned=True), nullable=False, default=0, comment="该用户在该类别的播放总次数")
+    total_play_duration = Column(BIGINT(unsigned=True), nullable=False, default=0, comment="累计播放时长（秒）")
     first_play_time = Column(DateTime, nullable=True, comment="首次播放时间")
     last_play_time = Column(DateTime, nullable=True, comment="最近播放时间")
     create_time = Column(DateTime, nullable=False, comment="创建时间")
