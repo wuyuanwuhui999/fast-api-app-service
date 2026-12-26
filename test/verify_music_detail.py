@@ -119,7 +119,7 @@ try:
         ("getMusicListByAuthorId", {"authorId": "6051570", "pageNum": 1, "pageSize": 3}, lambda r: (r.get("data") or [None])[0]),
         ("getMusicLike", {"pageNum": 1, "pageSize": 3}, lambda r: (r.get("data") or [None])[0]),
         ("getMusicListByFavoriteId", {"favoriteId": 21, "pageNum": 1, "pageSize": 3}, lambda r: (r.get("data") or [None])[0]),
-        ("getRecommendMusic", {"musicId": SONG}, lambda r: (r.get("data") or [None])[0]),
+        ("getRecommendMusic", {"pageNum": 1, "pageSize": 3}, lambda r: (r.get("data") or [None])[0]),
     ]
     for path, params, pick in checks:
         try:

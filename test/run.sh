@@ -63,6 +63,7 @@ echo "=== 回归校验（入口：test/run.sh）==="
 # 音乐：分类列表 / 歌曲详情（会员掩码）/ 圈子列表
 run_case verify_music_category_list.py 4002 BASE_URL=http://127.0.0.1:4002
 run_case verify_music_detail.py        4002 BASE_URL=http://127.0.0.1:4002
+run_case verify_recommend_music.py     4002 BASE_URL=http://127.0.0.1:4002
 run_case verify_circle_list.py         4004 CIRCLE_URL=http://127.0.0.1:4004
 run_case verify_vip_mask.py            4000,4002 BASE_URL=http://127.0.0.1:4000 DETAIL_BASE_URL=http://127.0.0.1:4002
 

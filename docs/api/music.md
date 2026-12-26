@@ -38,7 +38,7 @@
 | PUT | /service/music/updateFavoriteDirectory | 更新收藏夹名称 | 需 |
 | GET | /service/music/isMusicFavorite/{musicId} | 是否已收藏 | 需 |
 | POST | /service/music/insertMusicFavorite/{musicId} | 添加到收藏夹 | 需 |
-| GET | /service/music/getRecommendMusic | 猜你喜欢（前5条） | 需 |
+| GET | /service/music/getRecommendMusic | 猜你喜欢（播放热度榜，分页） | 需 |
 | GET | /service/music/getMusicDetail | 歌曲详情（按歌曲 id 取播放地址，按会员身份下发完整地址/试听地址） | 需 |
 
 > 差异（与 Spring Boot）：`deleteFavoriteDirectory/{favoriteId}` → `{directoryId}`；`getMusicListByAuthorId` 去掉 `authorName`；`getFavoriteAuthor` 去掉分页；`getMusicListByCategoryId` 去掉 `isRedis`；`insertMusicFavorite` body 为 `favoriteIds` int 数组。
@@ -450,18 +450,20 @@
 }
 ```
 
-### 24. 猜你喜欢
+### 24. 猜你喜欢（播放热度榜）
 - 接口：`GET /service/music/getRecommendMusic`
-- 作用：根据 musicId 或 authorId 推荐音乐（前5条）。传 musicId 时按该歌曲 label（逗号分隔多标签，任一命中）推荐、排除当前歌曲，label 为空则按该歌作者推荐；传 authorId 时按作者推荐。两者互斥。
-- 入参：`X-User-Id`（Header）+ Query：`musicId`（可选，与 authorId 互斥）、`authorId`（可选，与 musicId 互斥）
-- 出参：ResultEntity，data 为音乐列表（前5条，含 isLike），`total` 为条数
+- 作用：**按播放热度推荐**——从 `music_play_stat`（播放统计表）取 `musicId`，关联 `music` 表取歌曲记录，按 `play_count` **降序**分页返回（不再是按 label/authorId 推荐）
+- 入参：`X-User-Id`（Header）+ Query：`pageNum`（页码，从 1 开始，默认 1）、`pageSize`（每页数量，默认 10，上限 500）
+- 排序：`music_play_stat.play_count DESC`，并列时 `music.create_time ASC`、`music.id ASC`（保证翻页不重复）
+- 出参：ResultEntity，data 为音乐列表（每首含 `isLike`；**列表不返回播放地址**），`total` 为总条数（与列表同一套 JOIN 的 `COUNT(*)`）
+- 说明：非会员访问会员歌曲（`needVip=1`）时按 B 方案掩码（`localPlayUrl=null`、`localPreviewUrl` 试听地址、`isPreview=true`）；`playUrl` 永不返回；播放地址请用 `getMusicDetail`
 - 出参示例：
 ```json
 {
-  "data": [{"id":1,"songName":"晴天","authorId":"6051570","authorName":"周杰伦","albumName":"叶惠美","cover":"https://example.com/cover.jpg","label":"流行,伤感","isHot":1,"isLike":0}],
+  "data": [{"id":19,"songName":"曾经心痛","authorId":"6051570","authorName":"周杰伦","albumName":"叶惠美","cover":"https://example.com/cover.jpg","duration":256,"needVip":0,"isLike":1}],
   "status": "SUCCESS",
   "msg": null,
-  "total": 5,
+  "total": 247,
   "token": null
 }
 ```

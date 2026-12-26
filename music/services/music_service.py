@@ -123,28 +123,39 @@ class MusicService:
 
     async def get_recommend_music(
             self,
-            music_id: Optional[int],
-            author_id: Optional[str],
-            user_id: str
+            user_id: str,
+            page_num: int = 1,
+            page_size: int = 10
     ) -> ResultEntity:
         """
-        猜你喜欢：根据 musicId 或 authorId 推荐音乐（前5条）
+        猜你喜欢（播放热度榜）：从 music_play_stat 取 musicId，关联 music 表返回歌曲，按 play_count 降序分页
 
         Args:
-            music_id: 音乐ID（与 author_id 互斥）
-            author_id: 歌手ID（与 music_id 互斥）
-            user_id: 当前用户ID
+            user_id: 当前用户ID（算 is_like + 会员掩码用）
+            page_num: 页码，从1开始
+            page_size: 每页数量（上限 500）
 
         Returns:
-            ResultEntity: 音乐列表（含点赞状态）
+            ResultEntity: 音乐列表（含 isLike；不返回播放地址），total 为总数
         """
         try:
-            music_list = self.music_repository.get_recommend_music(
-                music_id=music_id,
-                author_id=author_id,
-                user_id=user_id
+            if page_num < 1:
+                page_num = 1
+            if page_size < 1:
+                page_size = 10
+            if page_size > 500:
+                page_size = 500
+
+            music_list, total = self.music_repository.get_recommend_music(
+                user_id=user_id,
+                page_num=page_num,
+                page_size=page_size
             )
-            return ResultUtil.success(data=self._mask_vip(music_list, user_id), total=len(music_list))
+            # 列表类接口统一：非会员掩码（B 方案）+ 不下发播放地址
+            return ResultUtil.success(
+                data=self._strip_play_url(self._mask_vip(music_list, user_id)),
+                total=total
+            )
 
         except Exception as e:
             logger.error(f"猜你喜欢查询失败: {str(e)}", exc_info=True)

@@ -402,122 +402,48 @@ class MusicRepository:
             logger.error(f"根据歌手ID查询音乐列表失败: {str(e)}", exc_info=True)
             return [], 0
 
-    def get_recommend_music(
-            self,
-            music_id: Optional[int],
-            author_id: Optional[str],
-            user_id: str
-    ) -> List[Dict[str, Any]]:
-        """
-        猜你喜欢：根据 musicId 或 authorId 推荐音乐（前5条）
+    def get_recommend_music(self, user_id: str, page_num: int = 1,
+                            page_size: int = 10) -> Tuple[List[Dict[str, Any]], int]:
+        """猜你喜欢（播放热度榜）：从 music_play_stat 取 musicId，关联 music 表取歌曲，按 play_count 降序分页。
 
-        逻辑：
-        1. 传入 musicId：查出该歌曲的 label（逗号分隔多个值）
-           - label 有值：按 label 匹配（FIND_IN_SET 任一标签命中）取前5条（排除当前歌曲）
-           - label 无值：按该歌曲的 author_id 查询前5条（排除当前歌曲）
-        2. 传入 authorId：按 author_id 查询前5条
+        - 排序：music_play_stat.play_count DESC，并列时按 music.create_time ASC、music.id ASC（防翻页重复）
+        - 总数：同一个 JOIN 的 COUNT(*)，接口返回在 total 字段
+        - is_like：当前用户是否点赞（music_like，按 user_id 去重子查询，防止重复行扇出）
 
         Args:
-            music_id: 音乐ID（与 author_id 互斥）
-            author_id: 歌手ID（与 music_id 互斥）
-            user_id: 当前用户ID
+            user_id: 当前用户ID（算 is_like 用）
+            page_num: 页码，从 1 开始
+            page_size: 每页数量
 
         Returns:
-            List[Dict[str, Any]]: 音乐列表（含点赞状态）
+            (音乐列表, 总数)
         """
         try:
-            like_flag = func.if_(MusicLikeModel.id.isnot(None), 1, 0).label('is_like')
+            offset = max(page_num - 1, 0) * page_size
+            rows = self.db.execute(text("""
+                SELECT
+                    t1.*,
+                    (CASE WHEN t3.music_id IS NOT NULL THEN 1 ELSE 0 END) AS is_like
+                FROM music_play_stat t2
+                INNER JOIN music t1 ON t1.id = t2.music_id
+                LEFT JOIN (
+                    SELECT DISTINCT music_id FROM music_like WHERE user_id = :user_id
+                ) t3 ON t1.id = t3.music_id
+                ORDER BY t2.play_count DESC, t1.create_time ASC, t1.id ASC
+                LIMIT :offset, :page_size
+            """), {"user_id": user_id, "offset": offset, "page_size": page_size}).mappings().all()
+            music_list = [dict(r) for r in rows]
 
-            if music_id is not None:
-                music = self.db.query(MusicModel).filter(MusicModel.id == music_id).first()
-                if not music:
-                    return []
-                if music.label and music.label.strip():
-                    # label 有值：按标签匹配（任一标签命中），排除当前歌曲
-                    labels = [lbl.strip() for lbl in music.label.split(',') if lbl.strip()]
-                    conditions = [func.find_in_set(lbl, MusicModel.label) > 0 for lbl in labels]
-                    query = (
-                        self.db.query(MusicModel, like_flag)
-                        .outerjoin(
-                            MusicLikeModel,
-                            (MusicModel.id == MusicLikeModel.music_id) &
-                            (MusicLikeModel.user_id == user_id)
-                        )
-                        .filter(MusicModel.is_publish == 1, or_(*conditions), MusicModel.id != music_id)
-                    )
-                else:
-                    # label 无值：按该歌曲的作者查询，排除当前歌曲
-                    query = (
-                        self.db.query(MusicModel, like_flag)
-                        .outerjoin(
-                            MusicLikeModel,
-                            (MusicModel.id == MusicLikeModel.music_id) &
-                            (MusicLikeModel.user_id == user_id)
-                        )
-                        .filter(MusicModel.is_publish == 1, MusicModel.author_id == music.author_id, MusicModel.id != music_id)
-                    )
-            else:
-                # 传入 authorId：按作者查询
-                query = (
-                    self.db.query(MusicModel, like_flag)
-                    .outerjoin(
-                        MusicLikeModel,
-                        (MusicModel.id == MusicLikeModel.music_id) &
-                        (MusicLikeModel.user_id == user_id)
-                    )
-                    .filter(MusicModel.is_publish == 1, MusicModel.author_id == author_id)
-                )
-
-            results = (
-                query.order_by(
-                    func.coalesce(MusicModel.is_hot, 0).desc(),
-                    MusicModel.create_time.desc()
-                )
-                .limit(5)
-                .all()
-            )
-
-            # 构建返回数据
-            music_list = []
-            for music_obj, is_like in results:
-                music_list.append({
-                    "id": music_obj.id,
-                    "album_id": music_obj.album_id,
-                    "song_name": music_obj.song_name,
-                    "author_name": music_obj.author_name,
-                    "author_id": music_obj.author_id,
-                    "album_name": music_obj.album_name,
-                    "version": music_obj.version,
-                    "language": music_obj.language,
-                    "publish_date": music_obj.publish_date,
-                    "wide_audio_id": music_obj.wide_audio_id,
-                    "is_publish": music_obj.is_publish,
-                    "big_pack_id": music_obj.big_pack_id,
-                    "final_id": music_obj.final_id,
-                    "audio_id": music_obj.audio_id,
-                    "similar_audio_id": music_obj.similar_audio_id,
-                    "is_hot": music_obj.is_hot,
-                    "album_audio_id": music_obj.album_audio_id,
-                    "audio_group_id": music_obj.audio_group_id,
-                    "cover": music_obj.cover,
-                    "local_play_url": music_obj.local_play_url,
-                    "source_name": music_obj.source_name,
-                    "source_url": music_obj.source_url,
-                    "create_time": music_obj.create_time,
-                    "update_time": music_obj.update_time,
-                    "label": music_obj.label,
-                    "lyrics": music_obj.lyrics,
-            "need_vip": music_obj.need_vip,
-            "duration": music_obj.duration,
-            "local_preview_url": music_obj.local_preview_url,
-                    "is_like": is_like,
-                    "times": 0
-                })
-            return music_list
+            total = self.db.execute(text("""
+                SELECT COUNT(*)
+                FROM music_play_stat t2
+                INNER JOIN music t1 ON t1.id = t2.music_id
+            """)).scalar() or 0
+            return music_list, int(total)
 
         except Exception as e:
-            logger.error(f"猜你喜欢查询失败: {str(e)}", exc_info=True)
-            return []
+            logger.error(f"猜你喜欢（播放热度榜）查询失败: {str(e)}", exc_info=True)
+            return [], 0
 
     def get_favorite_authors_by_user_id(
             self,

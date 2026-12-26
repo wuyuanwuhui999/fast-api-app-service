@@ -77,6 +77,8 @@ def wait_change(fn, before, expect_min=1, timeout=8.0):
 # ---- 快照 ----
 snap_cat_row = mysql(f"select concat(play_count,'|',ifnull(first_play_time,''),'|',ifnull(last_play_time,'')) "
                      f"from music_category_play_stat where category_id={CATEGORY_ID}")
+# 其它用户的 category_id 行数（真实用户数据，断言测试没动它们）
+others_before = int(mysql(f"select count(*) from music_record where category_id is not null and user_id <> '{TEST_UID}'"))
 snap_song_row = mysql(f"select concat(play_count,'|',ifnull(first_play_time,''),'|',ifnull(last_play_time,'')) "
                       f"from music_play_stat where music_id={MUSIC_ID}")
 snap_user_song = one(f"select play_count from music_user_play_stat where user_id='{TEST_UID}' and music_id={MUSIC_ID}")
@@ -139,8 +141,10 @@ try:
     ck("带 categoryId 的记录 category_id 就是传入的类别", mysql(
         f"select count(*) from music_record where user_id='{TEST_UID}' and category_id={CATEGORY_ID}") == "2",
        mysql(f"select group_concat(ifnull(category_id,'NULL')) from music_record where user_id='{TEST_UID}'"))
-    ck("历史数据 category_id 仍是 NULL（本轮未改动历史行）",
-       mysql("select count(*) from music_record where id < (select min(id) from music_record where user_id='" + TEST_UID + "') and category_id is not null") == "0")
+    # 只校验「测试之外的记录没被改动」（库里有真实用户的 category_id 数据，不能断言全表为 NULL）
+    others_after = int(mysql(f"select count(*) from music_record where category_id is not null and user_id <> '{TEST_UID}'"))
+    ck("测试之外的 music_record.category_id 未被改动", others_after == others_before,
+       f"{others_before} -> {others_after}")
 
     print("6) 歌曲维度统计仍正常（顺带回归）")
     ck("music_record 已写入 3 条（2 带类别 + 1 不带）",
