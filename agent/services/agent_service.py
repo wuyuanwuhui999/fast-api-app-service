@@ -194,59 +194,24 @@ class AgentService:
             # 2. 读取历史会话上下文（MongoDB），用于多轮对话
             history = self.load_agent_history(user_id, chat_params.chatId)
 
-            # 3. 使用AI提取音乐意图并生成SQL
-            intent_result = await self._extract_music_intent(
-                chat_params.prompt,
-                model_config,
-                chat_params.showThink,
-                user_id,
-                history=history
-            )
-
-            # 3.5 判断是否能转成音乐查询 SQL（action=search 且有 sql_condition）；
-            #     不能（收藏夹/音乐圈等操作类请求、与音乐无关的请求）就先尝试调用工具，
-            #     没有匹配到对应工具时统一回复「只能回答与音乐相关的问题」
-            action = str(
-                intent_result.get("action")
-                or ("search" if intent_result.get("is_music_related", False) else "none")
-            ).strip().lower()
-            sql_condition = (intent_result.get("sql_condition") or "").strip()
-
-            if action != "search" or not sql_condition:
-                tool_reply = await self._handle_tool_intent(
+            # 3. 优先走 ReAct 多工具调用（langgraph + 原生 tool calling：bind_tools + ToolNode）
+            #    一句话里可以连续调用多个工具（创建收藏夹 -> 查询歌曲 -> 加入收藏夹），最多 MAX_TOOL_STEPS 步；
+            #    模型不支持 tool calling（如 gemma 系）或执行异常时，回落到旧的「两阶段判定」路径
+            reply = None
+            try:
+                reply = await self._react_chat(model_config, chat_params, user_id, history)
+            except Exception as e:
+                logger.warning(f"[AgentService] ReAct 多工具调用失败，回落到两阶段判定: {str(e)}")
+            if reply is None:
+                reply = await self._legacy_chat(
                     chat_params.prompt, model_config, chat_params.showThink, user_id, history
                 )
-                reply = tool_reply or self.APOLOGY_TEXT
-                yield reply
-                self.append_and_save_agent_history(
-                    user_id, chat_params.chatId, history, chat_params.prompt, reply
-                )
-                chat_entity.content = reply
-                chat_entity.response_content = reply
-                chat_entity.create_time = datetime.now()
-                asyncio.create_task(self.save_chat_history_async(chat_entity))
-                yield "[completed]"
-                return
+            response_text = reply
 
-            # 4. 执行音乐查询
-            music_list = await self._execute_music_query(
-                intent_result.get("sql_condition", ""),
-                intent_result.get("search_keyword", ""),
-                user_id
-            )
-
-            # 5. 格式化返回结果
-            if music_list:
-                response_text = self._format_music_response(music_list, intent_result.get("explanation", ""))
-                # 5.1 末尾追加 <music> 标签：把 SQL 查询结果以 JSON 列表形式给前端，用于生成音乐列表
-                #     （查询不到数据时 music_list 为空，不输出该标签）
-                response_text += self._format_music_tag(music_list)
-            else:
-                response_text = "抱歉，没有找到符合您要求的音乐。请尝试其他关键词或描述。"
             # 6. 流式返回结果
             chunk_size = 50
-            for i in range(0, len(response_text), chunk_size):
-                chunk = response_text[i:i + chunk_size]
+            for idx in range(0, len(response_text), chunk_size):
+                chunk = response_text[idx:idx + chunk_size]
                 yield chunk
                 await asyncio.sleep(0.01)
 
@@ -269,6 +234,100 @@ class AgentService:
             logger.error(f"[AgentService] WebSocket chat error: {str(e)}", exc_info=True)
             yield f"Error occurred: {str(e)}"
             yield "[completed]"
+
+    async def _react_chat(
+            self,
+            model_config: ChatModelSchema,
+            chat_params: AgentParamsEntity,
+            user_id: str,
+            history: Optional[List[tuple]] = None
+    ) -> Optional[str]:
+        """ReAct 多工具调用（langgraph + 原生 tool calling：bind_tools + ToolNode）。
+
+        - 模型自己决定调用哪些工具、按什么顺序、调几次（最多 MAX_TOOL_STEPS 步）
+        - 工具间数据传递在服务端 ReActContext 里（上一批歌曲 id / 上一步的收藏夹名），不让模型复述 id
+        - 返回最终回复文本（有查询结果时自动追加 <music> 标签）；返回 None 表示模型不可用需回落旧路径
+        """
+        from langchain_core.messages import HumanMessage
+
+        from agent.graph.react_agent import (
+            MAX_TOOL_STEPS,
+            ReActContext,
+            build_history_messages,
+            build_music_tools,
+            build_react_graph,
+            build_react_system_prompt,
+            extract_final_text,
+        )
+
+        chat_model = await self._create_chat_model(model_config, chat_params.showThink)
+        if chat_model is None:
+            return None
+
+        ctx = ReActContext()
+        tools = build_music_tools(ctx, self.agent_repository, self.db, user_id)
+        graph = build_react_graph(chat_model, tools, build_react_system_prompt(user_id))
+
+        messages = build_history_messages(history)
+        messages.append(HumanMessage(content=chat_params.prompt))
+
+        started = time.perf_counter()
+        logger.info(f"[AgentService] ReAct 开始: user_id={user_id}, model={getattr(model_config, 'model_name', None)}, "
+                    f"工具数={len(tools)}, 历史消息数={len(history or [])}")
+
+        result = await graph.ainvoke(
+            {"messages": messages},
+            config={"recursion_limit": 2 * MAX_TOOL_STEPS + 4},
+        )
+        final_messages = result.get("messages") or []
+        text = extract_final_text(final_messages)
+
+        logger.info(f"[AgentService] ReAct 完成: 工具调用 {ctx.tool_calls} 次, 命中歌曲 {len(ctx.music_list)} 首, "
+                    f"耗时 {(time.perf_counter() - started) * 1000:.0f}ms")
+
+        if not text:
+            text = self.APOLOGY_TEXT
+        # 查询过歌曲 -> 末尾追加 <music> 标签（服务端确定性生成，前端据此渲染音乐卡片）
+        if ctx.music_list:
+            text += self._format_music_tag(ctx.music_list)
+        return text
+
+    async def _legacy_chat(
+            self,
+            prompt: str,
+            model_config: ChatModelSchema,
+            show_think: bool,
+            user_id: str,
+            history: Optional[List[tuple]] = None
+    ) -> str:
+        """旧的「两阶段判定」路径：先生成 SQL（action=search/tool/none），不能转 SQL 时选一个工具执行。
+
+        仅作为 ReAct 路径失败时（模型不支持 tool calling / 图执行异常）的兜底。
+        """
+        intent_result = await self._extract_music_intent(
+            prompt, model_config, show_think, user_id, history=history
+        )
+
+        action = str(
+            intent_result.get("action")
+            or ("search" if intent_result.get("is_music_related", False) else "none")
+        ).strip().lower()
+        sql_condition = (intent_result.get("sql_condition") or "").strip()
+
+        if action != "search" or not sql_condition:
+            tool_reply = await self._handle_tool_intent(prompt, model_config, show_think, user_id, history)
+            return tool_reply or self.APOLOGY_TEXT
+
+        music_list = await self._execute_music_query(
+            intent_result.get("sql_condition", ""),
+            intent_result.get("search_keyword", ""),
+            user_id
+        )
+        if music_list:
+            response_text = self._format_music_response(music_list, intent_result.get("explanation", ""))
+            response_text += self._format_music_tag(music_list)
+            return response_text
+        return "抱歉，没有找到符合您要求的音乐。请尝试其他关键词或描述。"
 
     async def _extract_music_intent(
             self,

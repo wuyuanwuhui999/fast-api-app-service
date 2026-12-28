@@ -82,7 +82,9 @@ ck("每条都有 duration", all(x.get("duration") is not None for x in (r1.get("
 ck("每条都有 songName / authorName", all(x.get("songName") and x.get("authorName") is not None for x in (r1.get("data") or [])))
 ck("列表不返回播放地址（无 localPlayUrl / playUrl）",
    all("localPlayUrl" not in x and "playUrl" not in x for x in (api(1, 20).get("data") or [])))
-ck("第一条是播放次数最高的歌（music_id=19）", first.get("id") == 19, first.get("id"))
+top1 = mysql("select m.id from music_play_stat s join music m on m.id = s.music_id "
+             "order by s.play_count desc, m.create_time asc, m.id asc limit 1")
+ck("第一条 = DB 里播放次数最高的歌", str(first.get("id")) == str(top1), f"api={first.get('id')} db={top1}")
 
 print("4) 参数边界")
 r_big = api(1, 600)

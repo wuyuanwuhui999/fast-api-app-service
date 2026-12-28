@@ -81,6 +81,8 @@ run_case verify_play_duration.py       4002 BASE_URL=http://127.0.0.1:4002
 # 可选：full_sql 落库校验（跨语言文本一致性 + 端到端，需网关 4000 与 Spring 仓库）
 if [[ "$RUN_ALL" == "1" ]]; then
   run_case verify_full_sql.py 4000
+  # 会真的调大模型（本地 qwen3.5:9b，一次约 20~40s），所以只在 --all 里跑
+  run_case verify_agent_multi_tool.py 4010 AGENT_URL=http://127.0.0.1:4010
 else
   printf "SKIP  %-34s 默认跳过，加 --all 才跑\n" "verify_full_sql.py"
   skip=$((skip + 1))

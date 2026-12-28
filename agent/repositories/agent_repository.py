@@ -141,34 +141,68 @@ class AgentRepository:
 
             result = self.db.execute(text(full_sql), params)
             rows = [dict(row) for row in result.mappings().all()]
-            if not rows:
-                return rows
-
-            # 非会员：会员专享歌曲不下发完整播放地址（local_play_url 置 None，试听地址在 local_preview_url）
-            try:
-                from common.repositories.user_vip_repository import UserVipRepository
-                from music.utils.vip_mask import mask_music_list
-                if any(int(r.get("need_vip") or 0) == 1 for r in rows) \
-                        and not UserVipRepository(self.db).is_vip(user_id):
-                    mask_music_list(rows, False)
-            except Exception as e:
-                logger.warning(f"agent 结果 VIP 屏蔽失败，按非会员处理: {str(e)}")
-                for r in rows:
-                    if int(r.get("need_vip") or 0) == 1:
-                        r["local_play_url"] = None
-                        r["is_preview"] = True
-
-            # <music> 标签统一用驼峰 key（与音乐模块接口返回一致）
-            for r in rows:
-                r["localPlayUrl"] = r.get("local_play_url")
-                r["localPreviewUrl"] = r.get("local_preview_url")
-                r["isLike"] = r.get("is_like")
-                r["isFavorite"] = r.get("is_favorite")
-                if r.get("is_preview"):
-                    r["isPreview"] = True
-            return rows
+            return self._decorate_music_rows(rows, user_id)
         except Exception as e:
             logger.error(f"音乐查询失败: {str(e)}", exc_info=True)
+            return []
+
+    def _decorate_music_rows(self, rows: List[Dict[str, Any]], user_id: Optional[str]) -> List[Dict[str, Any]]:
+        """音乐查询结果的统一后处理：非会员 VIP 掩码 + <music> 标签用的驼峰 key。"""
+        if not rows:
+            return rows
+
+        # 非会员：会员专享歌曲不下发完整播放地址（local_play_url 置 None，试听地址在 local_preview_url）
+        try:
+            from common.repositories.user_vip_repository import UserVipRepository
+            from music.utils.vip_mask import mask_music_list
+            if any(int(r.get("need_vip") or 0) == 1 for r in rows) \
+                    and not UserVipRepository(self.db).is_vip(user_id):
+                mask_music_list(rows, False)
+        except Exception as e:
+            logger.warning(f"agent 结果 VIP 屏蔽失败，按非会员处理: {str(e)}")
+            for r in rows:
+                if int(r.get("need_vip") or 0) == 1:
+                    r["local_play_url"] = None
+                    r["is_preview"] = True
+
+        # <music> 标签统一用驼峰 key（与音乐模块接口返回一致）
+        for r in rows:
+            r["localPlayUrl"] = r.get("local_play_url")
+            r["localPreviewUrl"] = r.get("local_preview_url")
+            r["isLike"] = r.get("is_like")
+            r["isFavorite"] = r.get("is_favorite")
+            if r.get("is_preview"):
+                r["isPreview"] = True
+        return rows
+
+    async def search_music_by_keyword(self, keyword: str, limit: int = 10,
+                                      user_id: Optional[str] = None) -> List[Dict[str, Any]]:
+        """ReAct 工具 queryMusic 用：按关键词模糊查歌（歌名 / 歌手 / 专辑 / 标签 / 分类），SQL 由服务端拼装。
+
+        SQL 不走大模型，避免把 % 通配符、表名写得乱七八糟；排序与掩码复用 music 智能搜索同一套。
+        """
+        try:
+            from common.services.music_sql_builder import build_music_select_sql
+
+            kw = (keyword or "").strip()
+            if not kw:
+                return []
+            condition = (
+                "(music.song_name LIKE :keyword OR music.author_name LIKE :keyword "
+                "OR music.album_name LIKE :keyword OR music.label LIKE :keyword "
+                "OR EXISTS (SELECT 1 FROM music_category_relation mcr "
+                "JOIN music_category mc ON mc.id = mcr.category_id "
+                "WHERE mcr.music_id = music.id AND (mc.category LIKE :keyword OR mc.classify LIKE :keyword)))"
+            )
+            full_sql = build_music_select_sql(condition)
+            rows = [dict(r) for r in self.db.execute(
+                text(full_sql),
+                {"keyword": f"%{kw}%", "user_id": user_id or "", "limit": limit},
+            ).mappings().all()]
+            logger.info(f"[agent_repository] 关键词查歌: keyword={kw}, limit={limit}, 命中={len(rows)}")
+            return self._decorate_music_rows(rows, user_id)
+        except Exception as e:
+            logger.error(f"关键词查歌失败: {str(e)}", exc_info=True)
             return []
 
     async def get_user_like_status(self, user_id: str, music_id: int) -> int:
