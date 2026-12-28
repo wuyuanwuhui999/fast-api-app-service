@@ -95,7 +95,9 @@ user_id = {user_id}（服务端已绑定，工具参数里不需要传 userId）
      `EXISTS (SELECT 1 FROM music_favorite_list mfl JOIN music_favorite_directory mfd ON mfd.id = mfl.favorite_id WHERE mfl.music_id = music.id AND mfd.user_id = :user_id)`
    - 分类维度用分类表，不要直接在 music 上 LIKE 分类名：
      `EXISTS (SELECT 1 FROM music_category_relation mcr JOIN music_category mc ON mc.id = mcr.category_id WHERE mcr.music_id = music.id AND (mc.category LIKE :keyword OR mc.classify LIKE :keyword))`
-6. 与音乐完全无关的请求（问天气、写代码等）：不要调用工具，直接回答「只能回答与音乐相关的问题」。
+6. **必须真的调用工具**：涉及创建/删除/重命名收藏夹、把歌加入收藏夹、分享到音乐圈这类操作时，
+   一定要实际调用对应工具；没调用工具就不要在回答里声称「已完成 / 已创建 / 已添加」。
+7. 与音乐完全无关的请求（问天气、写代码等）：不要调用工具，直接回答「只能回答与音乐相关的问题」。
 7. 不要虚构歌曲、收藏夹结果；工具返回什么就照实说。不要自己输出 `<music>` 标签（服务端会按查询结果自动追加）。
 8. 最终回答用中文，简短列出你做了哪些步骤（例如：已创建收藏夹「dj」→ 查询到 10 首 → 已加入 10 首）。
 """

@@ -21,7 +21,9 @@ import sys
 import requests
 
 BASE = os.getenv("AGENT_URL", "http://127.0.0.1:4010")
-MODEL_ID = os.getenv("MODEL_ID", "34b62e2a978811f09e6f002b67a509e7")  # qwen3.5:9b（支持 tools）
+# 默认用 deepseek-v4-flash（在线，tool calling 稳定、8 秒左右跑完）；
+# 本地 qwen3.5:9b 也能跑，但小模型偶发「不调工具直接编一句已完成」，要多试几次。
+MODEL_ID = os.getenv("MODEL_ID", "67c26c5e987a11f09150002b67a509e7")
 USER_ID = os.getenv("TEST_USER_ID", "hv-verify-react-agent")
 CHAT_ID = "hv-verify-react-agent-chat"
 
