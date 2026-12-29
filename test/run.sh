@@ -66,6 +66,9 @@ echo "=== 回归校验（入口：test/run.sh）==="
 # SQL 条件校验白名单（纯本地校验，不需要服务）：create_time/update_time 不误伤、UNION 整词禁止、表名严格白名单
 run_case verify_sql_condition_validator.py ""
 
+# 会话列表 / 会话详情（chat_history 按 chat_id 分组 + 轮次分页，只查 tenant_id=music）
+run_case verify_agent_chat_session.py  4010 AGENT_URL=http://127.0.0.1:4010
+
 # 音乐：分类列表 / 歌曲详情（会员掩码）/ 圈子列表
 run_case verify_music_category_list.py 4002 BASE_URL=http://127.0.0.1:4002
 run_case verify_music_detail.py        4002 BASE_URL=http://127.0.0.1:4002

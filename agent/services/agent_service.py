@@ -694,23 +694,46 @@ class AgentService:
         finally:
             db.close()
 
-    async def get_chat_history(
+    async def get_chat_session_list(
             self,
             user_id: str,
             page_num: int = 1,
             page_size: int = 10
     ) -> Dict[str, Any]:
-        """获取用户的聊天历史记录（分页）"""
+        """会话列表（按 chat_id 分组：每个会话一条，分页；total 为会话数）"""
         try:
             offset = (page_num - 1) * page_size
-            chat_history_list = await self.agent_repository.get_chat_history(
+            session_list = await self.agent_repository.get_chat_session_list(
                 user_id=user_id,
                 offset=offset,
                 limit=page_size
             )
-            total = await self.agent_repository.get_chat_history_count(user_id)
-            
+            total = await self.agent_repository.get_chat_session_count(user_id)
+
+            return ResultUtil.success(data=session_list, total=total).model_dump()
+        except Exception as e:
+            logger.error(f"获取会话列表失败: {str(e)}")
+            return ResultUtil.fail(data=None, msg=f"获取会话列表失败: {str(e)}").model_dump()
+
+    async def get_chat_history_detail(
+            self,
+            user_id: str,
+            chat_id: str,
+            page_num: int = 1,
+            page_size: int = 20
+    ) -> Dict[str, Any]:
+        """某个会话的多轮对话（按时间正序，分页；total 为该会话轮次数）"""
+        try:
+            offset = (page_num - 1) * page_size
+            chat_history_list = await self.agent_repository.get_chat_history_detail(
+                user_id=user_id,
+                chat_id=chat_id,
+                offset=offset,
+                limit=page_size
+            )
+            total = await self.agent_repository.get_chat_history_detail_count(user_id, chat_id)
+
             return ResultUtil.success(data=chat_history_list, total=total).model_dump()
         except Exception as e:
-            logger.error(f"获取聊天历史失败: {str(e)}")
-            return ResultUtil.fail(data=None, msg=f"获取聊天历史失败: {str(e)}").model_dump()
+            logger.error(f"获取会话详情失败: {str(e)}")
+            return ResultUtil.fail(data=None, msg=f"获取会话详情失败: {str(e)}").model_dump()

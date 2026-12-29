@@ -41,16 +41,40 @@ async def chat(
     )
 
 
-@router.get("/getChatHistory", response_model=ResultEntity)
-async def get_chat_history(
+@router.get("/getChatSessionList", response_model=ResultEntity)
+async def get_chat_session_list(
     pageNum: int = Query(1, ge=1, description="页码"),
     pageSize: int = Query(10, ge=1, le=100, description="每页数量"),
     current_user_id: str = Depends(get_user_id_from_header),
     agent_service: AgentService = Depends()
 ) -> ResultEntity:
-    """获取当前用户的聊天历史记录"""
-    result = await agent_service.get_chat_history(
+    """会话列表：按 chat_id 分组，每个会话一条（标题 / 最后对话时间 / 轮次数），按最后对话时间倒序分页；total 为会话数。
+
+    只查当前用户 tenant_id='music' 的聊天历史；点某个会话后再调 getChatHistoryDetail 拉该会话的多轮对话。
+    """
+    result = await agent_service.get_chat_session_list(
         user_id=current_user_id,
+        page_num=pageNum,
+        page_size=pageSize
+    )
+    return ResultEntity(**result)
+
+
+@router.get("/getChatHistoryDetail", response_model=ResultEntity)
+async def get_chat_history_detail(
+    chatId: str = Query(..., min_length=1, description="会话 id（getChatSessionList 返回的 chatId）"),
+    pageNum: int = Query(1, ge=1, description="页码"),
+    pageSize: int = Query(20, ge=1, le=100, description="每页轮次数"),
+    current_user_id: str = Depends(get_user_id_from_header),
+    agent_service: AgentService = Depends()
+) -> ResultEntity:
+    """会话详情：某个 chatId 下的多轮对话（按时间正序分页，total 为该会话轮次数）。
+
+    只查当前用户 tenant_id='music' 的聊天历史。
+    """
+    result = await agent_service.get_chat_history_detail(
+        user_id=current_user_id,
+        chat_id=chatId,
         page_num=pageNum,
         page_size=pageSize
     )

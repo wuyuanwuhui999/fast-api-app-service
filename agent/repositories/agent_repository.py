@@ -50,63 +50,108 @@ class AgentRepository:
             logger.error(f"保存聊天记录失败: {str(e)}", exc_info=True)
             return False
 
-    async def get_chat_history(
-            self,
-            user_id: str,
-            offset: int = 0,
-            limit: int = 10
-    ) -> List[Dict[str, Any]]:
-        """获取用户的聊天历史记录"""
+    # ==================== 会话列表 / 会话详情（chat_history，只查 tenant_id='music'） ====================
+    # 一行 chat_history = 一轮对话（prompt + content），多轮通过 chat_id 归为同一会话；
+    # 会话列表按 chat_id 分组（每个会话一条：标题=首条 prompt、最后对话时间、轮次数），
+    # 会话详情按 chat_id 返回该会话的多轮对话（按时间正序），两个接口都是分页的。
+
+    async def get_chat_session_list(self, user_id: str, offset: int = 0, limit: int = 10) -> List[Dict[str, Any]]:
+        """会话列表（按 chat_id 分组，每个会话一条），按最后对话时间倒序分页"""
         try:
-            from chat.models.chat_model import ChatHistory
-            
-            query = self.db.query(
-                ChatHistory.id,
-                ChatHistory.user_id,
-                ChatHistory.files,
-                ChatHistory.chat_id,
-                ChatHistory.prompt,
-                ChatHistory.content,
-                ChatHistory.model_id,
-                ChatHistory.create_time
-            ).filter(
-                ChatHistory.user_id == user_id,
-                ChatHistory.tenant_id == "music"
-            ).order_by(
-                desc(ChatHistory.create_time)
-            ).offset(offset).limit(limit)
-            
-            results = query.all()
-            
-            return [
-                {
-                    "id": row[0],
-                    "user_id": row[1],
-                    "files": row[2],
-                    "chat_id": row[3],
-                    "prompt": row[4],
-                    "content": row[5],
-                    "model_id": row[6],
-                    "create_time": row[7].strftime("%Y-%m-%d %H:%M:%S") if row[7] else None
-                }
-                for row in results
-            ]
+            rows = self.db.execute(text("""
+                WITH session_rank AS (
+                    SELECT chat_id,
+                           prompt,
+                           ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY create_time DESC, id DESC) AS rn_desc,
+                           COUNT(*) OVER (PARTITION BY chat_id) AS turn_count,
+                           FIRST_VALUE(prompt) OVER (PARTITION BY chat_id ORDER BY create_time ASC, id ASC) AS first_prompt,
+                           MAX(create_time) OVER (PARTITION BY chat_id) AS last_time
+                    FROM chat_history
+                    WHERE user_id = :uid AND tenant_id = 'music' AND chat_id IS NOT NULL AND chat_id <> ''
+                )
+                SELECT chat_id AS chatId,
+                       first_prompt AS firstPrompt,
+                       prompt AS lastPrompt,
+                       last_time AS lastTime,
+                       turn_count AS turnCount
+                FROM session_rank
+                WHERE rn_desc = 1
+                ORDER BY last_time DESC, chat_id DESC
+                LIMIT :limit OFFSET :offset
+            """), {"uid": user_id, "limit": limit, "offset": offset}).mappings().all()
+
+            sessions: List[Dict[str, Any]] = []
+            for row in rows:
+                first_prompt = row["firstPrompt"] or ""
+                # 标题取该会话首条提问，超过 20 个字截断
+                title = (first_prompt[:20] + "…") if len(first_prompt) > 20 else first_prompt
+                sessions.append({
+                    "chatId": row["chatId"],
+                    "title": title or "新会话",
+                    "lastPrompt": row["lastPrompt"] or "",
+                    "lastTime": row["lastTime"].strftime("%Y-%m-%d %H:%M:%S") if row["lastTime"] else None,
+                    "turnCount": int(row["turnCount"] or 0),
+                })
+            return sessions
         except Exception as e:
-            logger.error(f"查询聊天历史失败: {str(e)}")
+            logger.error(f"查询会话列表失败: {str(e)}")
             return []
 
-    async def get_chat_history_count(self, user_id: str) -> int:
-        """获取用户的聊天历史记录总数"""
+    async def get_chat_session_count(self, user_id: str) -> int:
+        """会话总数（按 chat_id 去重计数，total 是会话数不是消息条数）"""
         try:
-            from chat.models.chat_model import ChatHistory
-            
-            count = self.db.query(func.count(ChatHistory.id)).filter(
-                ChatHistory.user_id == user_id,
-                ChatHistory.tenant_id == "music"
-            ).scalar()
-            return count or 0
+            count = self.db.execute(text("""
+                SELECT COUNT(DISTINCT chat_id) FROM chat_history
+                WHERE user_id = :uid AND tenant_id = 'music' AND chat_id IS NOT NULL AND chat_id <> ''
+            """), {"uid": user_id}).scalar()
+            return int(count or 0)
         except Exception as e:
-            logger.error(f"查询聊天历史总数失败: {str(e)}")
+            logger.error(f"查询会话总数失败: {str(e)}")
+            return 0
+
+    async def get_chat_history_detail(
+            self,
+            user_id: str,
+            chat_id: str,
+            offset: int = 0,
+            limit: int = 20
+    ) -> List[Dict[str, Any]]:
+        """某个会话的多轮对话（按 create_time 正序，同一秒内用 id 兜底）"""
+        try:
+            rows = self.db.execute(text("""
+                SELECT id, user_id, files, chat_id, prompt, content, model_id, create_time
+                FROM chat_history
+                WHERE user_id = :uid AND chat_id = :chat_id AND tenant_id = 'music'
+                ORDER BY create_time ASC, id ASC
+                LIMIT :limit OFFSET :offset
+            """), {"uid": user_id, "chat_id": chat_id, "limit": limit, "offset": offset}).mappings().all()
+            return [
+                {
+                    "id": row["id"],
+                    "userId": row["user_id"],
+                    "files": row["files"],
+                    "chatId": row["chat_id"],
+                    "prompt": row["prompt"],
+                    "content": row["content"],
+                    "modelId": row["model_id"],
+                    "createTime": row["create_time"].strftime("%Y-%m-%d %H:%M:%S") if row["create_time"] else None,
+                }
+                for row in rows
+            ]
+        except Exception as e:
+            logger.error(f"查询会话详情失败: {str(e)}")
+            return []
+
+    async def get_chat_history_detail_count(self, user_id: str, chat_id: str) -> int:
+        """某个会话的轮次数"""
+        try:
+            count = self.db.execute(text("""
+                SELECT COUNT(*) FROM chat_history
+                WHERE user_id = :uid AND chat_id = :chat_id AND tenant_id = 'music'
+            """), {"uid": user_id, "chat_id": chat_id}).scalar()
+            return int(count or 0)
+        except Exception as e:
+            logger.error(f"查询会话轮次数失败: {str(e)}")
             return 0
 
     async def execute_music_query(
