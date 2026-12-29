@@ -331,7 +331,11 @@ class AgentService:
                         if isinstance(message, ToolMessage):
                             name = getattr(message, "name", None) or "工具"
                             content = str(getattr(message, "content", "") or "").strip()
-                            yield f"· {name} → {content[:200]}\n"
+                            # 查歌类工具的进度行只显示「找到 N 首歌」：歌曲清单由 <music> 表格展示，避免重复
+                            display = content
+                            if name in ("queryMusic", "searchMusicBySqlCondition") and content.startswith("找到 "):
+                                display = content.split("：")[0] + "（歌曲清单见下方表格）"
+                            yield f"· {name} → {display[:200]}\n"
 
         if not final_text:
             final_text = self.APOLOGY_TEXT
@@ -654,35 +658,15 @@ class AgentService:
             return ""
 
     def _format_music_response(self, music_list: List[Dict[str, Any]], explanation: str = "") -> str:
-        """格式化音乐查询结果为用户友好的文本"""
+        """旧「两阶段判定」路径的文本总结。
+
+        只做一句话总结，不再逐条罗列歌曲清单：歌曲明细统一由 <music> 标签下发，
+        前端会把标签内容渲染成表格（序号 / 歌曲名称 / 歌手）。
+        """
         if not music_list:
             return "抱歉，没有找到符合您要求的音乐。"
-        
-        response_lines = [explanation if explanation else "为您找到以下音乐：", ""]
-        
-        for i, music in enumerate(music_list[:10], 1):
-            # 行内字段已是驼峰（SQL 别名），无需再转换
-            song_name = music.get('songName', '未知歌曲')
-            author_name = music.get('authorName', '未知歌手')
-            album_name = music.get('albumName', '')
-            label = music.get('label', '')
-            
-            like_status = "❤️ 已点赞" if music.get('isLike') else "🤍 未点赞"
-            fav_status = "⭐ 已收藏" if music.get('isFavorite') else "☆ 未收藏"
-            
-            line = f"{i}. 《{song_name}》 - {author_name}"
-            if album_name:
-                line += f" (专辑: {album_name})"
-            if label:
-                line += f" [标签: {label}]"
-            line += f"\n   {like_status} | {fav_status}"
-            
-            response_lines.append(line)
-        
-        if len(music_list) > 10:
-            response_lines.append(f"\n... 共找到{len(music_list)}首歌曲，仅显示前10首")
-        
-        return "\n".join(response_lines)
+        head = (explanation or "").strip() or "已为你找到以下歌曲："
+        return f"{head}\n共找到 {len(music_list)} 首歌曲，明细见下方表格。"
 
     async def _create_chat_model(self, model_config: ChatModelSchema, show_think: bool) -> Any:
         """根据模型配置创建对应的聊天模型实例（委托 common/services/llm_service.py）"""
