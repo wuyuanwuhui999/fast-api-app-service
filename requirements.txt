@@ -13,6 +13,7 @@ pymongo==4.18.1
 python-dotenv==1.1.1
 email-validator==2.2.0
 langchain==1.4.0
+langgraph==1.2.11
 langchain-community==0.4.2
 langchain-core==1.6.2
 ollama==0.6.2
@@ -37,3 +38,4 @@ nacos-sdk-python==2.0.1
 httpx==0.28.1
 chromadb==0.6.3
 playwright==1.61.0
+mutagen

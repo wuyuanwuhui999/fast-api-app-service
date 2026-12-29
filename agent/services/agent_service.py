@@ -196,24 +196,38 @@ class AgentService:
 
             # 3. 优先走 ReAct 多工具调用（langgraph + 原生 tool calling：bind_tools + ToolNode）
             #    一句话里可以连续调用多个工具（创建收藏夹 -> 查询歌曲 -> 加入收藏夹），最多 MAX_TOOL_STEPS 步；
-            #    模型不支持 tool calling（如 gemma 系）或执行异常时，回落到旧的「两阶段判定」路径
-            reply = None
+            #    过程中实时吐出「正在调用工具 / 工具结果」进度，最终回答再分片流式返回
+            holder: Dict[str, Any] = {}
+            final_text = ""
             try:
-                reply = await self._react_chat(model_config, chat_params, user_id, history)
+                async for piece in self._react_stream(model_config, chat_params, user_id, history, holder):
+                    yield piece
+                final_text = holder.get("final_text") or ""
             except Exception as e:
-                logger.warning(f"[AgentService] ReAct 多工具调用失败，回落到两阶段判定: {str(e)}")
-            if reply is None:
-                reply = await self._legacy_chat(
-                    chat_params.prompt, model_config, chat_params.showThink, user_id, history
-                )
-            response_text = reply
+                logger.warning(f"[AgentService] ReAct 多工具调用异常: {str(e)}", exc_info=True)
+                final_text = holder.get("final_text") or ""
 
-            # 6. 流式返回结果
-            chunk_size = 50
-            for idx in range(0, len(response_text), chunk_size):
-                chunk = response_text[idx:idx + chunk_size]
-                yield chunk
-                await asyncio.sleep(0.01)
+            if not final_text:
+                react_ctx = holder.get("ctx")
+                if react_ctx is not None and getattr(react_ctx, "tool_calls", 0) > 0:
+                    # 已经执行过工具（创建/删除/添加等写操作可能已生效）：
+                    # 不能再回落到旧的「两阶段判定」路径，否则同一批操作会被重复执行一遍
+                    logger.warning(
+                        f"[AgentService] ReAct 中途失败且已执行 {react_ctx.tool_calls} 次工具，"
+                        f"不再回落旧路径（避免重复执行已完成的操作）"
+                    )
+                    final_text = "抱歉，本次操作处理过程中出现异常，已经执行的部分可能已生效，请先刷新确认后再重试。"
+                else:
+                    # 还没执行任何工具：安全地回落到旧的「两阶段判定」路径（模型不支持 tool calling 等场景）
+                    logger.info("[AgentService] ReAct 未执行任何工具，回落到两阶段判定路径")
+                    final_text = await self._legacy_chat(
+                        chat_params.prompt, model_config, chat_params.showThink, user_id, history
+                    )
+                chunk_size = 50
+                for idx in range(0, len(final_text), chunk_size):
+                    yield final_text[idx:idx + chunk_size]
+                    await asyncio.sleep(0.01)
+            response_text = final_text
 
             # 7. 会话上下文写入 MongoDB（MySQL chat_history 仍保留双写）
             self.append_and_save_agent_history(
@@ -235,20 +249,24 @@ class AgentService:
             yield f"Error occurred: {str(e)}"
             yield "[completed]"
 
-    async def _react_chat(
+    async def _react_stream(
             self,
             model_config: ChatModelSchema,
             chat_params: AgentParamsEntity,
             user_id: str,
-            history: Optional[List[tuple]] = None
-    ) -> Optional[str]:
-        """ReAct 多工具调用（langgraph + 原生 tool calling：bind_tools + ToolNode）。
+            history: Optional[List[tuple]],
+            holder: Dict[str, Any]
+    ) -> AsyncGenerator[str, None]:
+        """ReAct 多工具调用 + 流式反馈（langgraph astream）。
 
         - 模型自己决定调用哪些工具、按什么顺序、调几次（最多 MAX_TOOL_STEPS 步）
         - 工具间数据传递在服务端 ReActContext 里（上一批歌曲 id / 上一步的收藏夹名），不让模型复述 id
-        - 返回最终回复文本（有查询结果时自动追加 <music> 标签）；返回 None 表示模型不可用需回落旧路径
+        - 跨轮次：本轮开始前从 MongoDB 恢复上一轮的工具上下文（「把刚才那些歌加到 xx 收藏夹」靠它），结束时回写
+        - 流式反馈：每步工具调用前吐出「正在调用工具：xxx」，工具执行完吐出「· 工具名 → 结果摘要」，
+          最后把最终回答（含 <music> 标签）分片吐出
+        - holder 回填：final_text（最终回答，写会话历史用）、ctx（ReActContext，含 tool_calls 计数）
         """
-        from langchain_core.messages import HumanMessage
+        from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
         from agent.graph.react_agent import (
             MAX_TOOL_STEPS,
@@ -257,16 +275,27 @@ class AgentService:
             build_music_tools,
             build_react_graph,
             build_react_system_prompt,
-            extract_final_text,
         )
 
         chat_model = await self._create_chat_model(model_config, chat_params.showThink)
         if chat_model is None:
-            return None
+            return
 
         ctx = ReActContext()
+        # 跨轮次恢复工具上下文（上一轮查过的歌 / 操作过的收藏夹）
+        ctx.restore(self.load_react_context(user_id, chat_params.chatId))
+        holder["ctx"] = ctx
+        if ctx.last_music_ids or ctx.last_favorite_name:
+            logger.info(
+                f"[AgentService] ReAct 恢复上一轮工具上下文: last_music_ids={len(ctx.last_music_ids)} 首, "
+                f"last_favorite_name={ctx.last_favorite_name}"
+            )
+
         tools = build_music_tools(ctx, self.agent_repository, self.db, user_id)
-        graph = build_react_graph(chat_model, tools, build_react_system_prompt(user_id))
+        graph = build_react_graph(
+            chat_model, tools, build_react_system_prompt(user_id),
+            model_config=model_config, show_think=chat_params.showThink,
+        )
 
         messages = build_history_messages(history)
         messages.append(HumanMessage(content=chat_params.prompt))
@@ -275,22 +304,98 @@ class AgentService:
         logger.info(f"[AgentService] ReAct 开始: user_id={user_id}, model={getattr(model_config, 'model_name', None)}, "
                     f"工具数={len(tools)}, 历史消息数={len(history or [])}")
 
-        result = await graph.ainvoke(
-            {"messages": messages},
-            config={"recursion_limit": 2 * MAX_TOOL_STEPS + 4},
-        )
-        final_messages = result.get("messages") or []
-        text = extract_final_text(final_messages)
+        final_text = ""
+        async for update in graph.astream(
+                {"messages": messages},
+                config={"recursion_limit": 2 * MAX_TOOL_STEPS + 4},
+                stream_mode="updates",
+        ):
+            if not isinstance(update, dict):
+                continue
+            for node, delta in update.items():
+                node_messages = (delta or {}).get("messages") or []
+                if node == "agent":
+                    for message in node_messages:
+                        if not isinstance(message, AIMessage):
+                            continue
+                        tool_calls = getattr(message, "tool_calls", None) or []
+                        if tool_calls:
+                            names = "、".join(str(call.get("name")) for call in tool_calls)
+                            yield f"正在调用工具：{names}\n"
+                        else:
+                            text = self._content_text(message)
+                            if text:
+                                final_text = text
+                elif node == "tools":
+                    for message in node_messages:
+                        if isinstance(message, ToolMessage):
+                            name = getattr(message, "name", None) or "工具"
+                            content = str(getattr(message, "content", "") or "").strip()
+                            yield f"· {name} → {content[:200]}\n"
+
+        if not final_text:
+            final_text = self.APOLOGY_TEXT
+        # 查询过歌曲 -> 末尾追加 <music> 标签（服务端确定性生成，前端据此渲染音乐卡片）
+        if ctx.music_list:
+            final_text += self._format_music_tag(ctx.music_list)
+
+        holder["final_text"] = final_text
+        # 上下文回写 MongoDB：下一轮「把刚才那些歌…」还能用
+        self.save_react_context(user_id, chat_params.chatId, ctx.snapshot())
 
         logger.info(f"[AgentService] ReAct 完成: 工具调用 {ctx.tool_calls} 次, 命中歌曲 {len(ctx.music_list)} 首, "
                     f"耗时 {(time.perf_counter() - started) * 1000:.0f}ms")
 
-        if not text:
-            text = self.APOLOGY_TEXT
-        # 查询过歌曲 -> 末尾追加 <music> 标签（服务端确定性生成，前端据此渲染音乐卡片）
-        if ctx.music_list:
-            text += self._format_music_tag(ctx.music_list)
-        return text
+        chunk_size = 50
+        for idx in range(0, len(final_text), chunk_size):
+            yield final_text[idx:idx + chunk_size]
+            await asyncio.sleep(0.01)
+
+    @staticmethod
+    def _content_text(message: Any) -> str:
+        """取 AI 消息的纯文本内容（兼容多模态/分段 content）"""
+        content = getattr(message, "content", "")
+        if isinstance(content, list):
+            content = "".join(p.get("text", "") if isinstance(p, dict) else str(p) for p in content)
+        return content.strip() if isinstance(content, str) else ""
+
+    # ==================== ReAct 工具上下文（跨轮次持久化） ====================
+
+    @staticmethod
+    def get_react_context_key(user_id: str, chat_id: str) -> str:
+        """ReAct 工具上下文在 MongoDB 里的文档 _id（与会话历史同集合，共用 TTL 索引）"""
+        return f"agent_context:{user_id}:{chat_id}"
+
+    def load_react_context(self, user_id: str, chat_id: str) -> Dict[str, Any]:
+        """读取上一轮的工具上下文（不存在/读取失败返回空 dict）"""
+        try:
+            doc = self.mongo_agent_memory.find_one({"_id": self.get_react_context_key(user_id, chat_id)})
+            if not doc:
+                return {}
+            return {
+                "last_music_ids": doc.get("last_music_ids") or [],
+                "last_favorite_name": doc.get("last_favorite_name"),
+            }
+        except Exception as e:
+            logger.warning(f"[AgentService] 读取 ReAct 工具上下文失败: {e}")
+            return {}
+
+    def save_react_context(self, user_id: str, chat_id: str, snapshot: Dict[str, Any]) -> None:
+        """保存本轮结束后的工具上下文（upsert）"""
+        try:
+            self.mongo_agent_memory.update_one(
+                {"_id": self.get_react_context_key(user_id, chat_id)},
+                {"$set": {
+                    "user_id": user_id,
+                    "chat_id": chat_id,
+                    "last_music_ids": list(snapshot.get("last_music_ids") or []),
+                    "last_favorite_name": snapshot.get("last_favorite_name"),
+                    "update_time": datetime.utcnow(),
+                }},
+                upsert=True,
+            )
+        except Exception as e:
+            logger.warning(f"[AgentService] 保存 ReAct 工具上下文失败: {e}")
 
     async def _legacy_chat(
             self,

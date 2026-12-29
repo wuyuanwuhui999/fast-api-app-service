@@ -27,6 +27,7 @@
 """
 import json
 import logging
+import time
 from typing import Any, Dict, List, Optional
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
@@ -51,6 +52,27 @@ class ReActContext:
         self.last_music_ids: List[int] = []             # 上一步查询到的歌曲 id
         self.last_favorite_name: Optional[str] = None   # 上一步创建/操作的收藏夹名
         self.tool_calls: int = 0                        # 实际执行的工具次数（观测用）
+
+    def snapshot(self) -> Dict[str, Any]:
+        """跨轮次持久化的上下文（按 user_id + chat_id 存 MongoDB，下一轮请求时 restore）"""
+        return {
+            "last_music_ids": list(self.last_music_ids),
+            "last_favorite_name": self.last_favorite_name,
+        }
+
+    def restore(self, data: Optional[Dict[str, Any]]) -> None:
+        """恢复上一轮的工具上下文（上一轮查过的歌 / 操作过的收藏夹）"""
+        if not data:
+            return
+        ids: List[int] = []
+        for value in data.get("last_music_ids") or []:
+            try:
+                ids.append(int(value))
+            except (TypeError, ValueError):
+                continue
+        self.last_music_ids = ids
+        name = data.get("last_favorite_name")
+        self.last_favorite_name = str(name) if name else None
 
     def remember_music(self, rows: List[Dict[str, Any]]) -> None:
         if not rows:
@@ -287,27 +309,64 @@ def build_music_tools(ctx: ReActContext, repository, db, user_id: str) -> List[A
     ]
 
 
-def build_react_graph(chat_model, tools: List[Any], system_prompt: str):
+def build_react_graph(chat_model, tools: List[Any], system_prompt: str,
+                      model_config: Any = None, show_think: Optional[bool] = None):
     """组图：agent(绑工具) → tools(ToolNode) → agent … 直到模型不再调用工具或达到步数上限。
 
     - chat_model.bind_tools(tools)：把工具 schema 交给模型（原生 tool calling）
     - ToolNode(tools)：执行模型发出的 tool_calls，结果以 ToolMessage 回填给模型
     - 步数护栏：统计「带 tool_calls 的 AIMessage」数量，达到 MAX_TOOL_STEPS 后不再绑工具，让模型直接收尾
+    - 观测：每一步都通过 llm_logger 打印「入参 / 完整 messages / 模型原始返回（含 tool_calls）/ 耗时」，
+      工具执行结果也打日志（与旧两阶段路径的日志格式一致，方便对照排查）
     """
+    from agent.services.llm_logger import (
+        LlmTraceCallback,
+        log_llm_request,
+        log_llm_response,
+    )
+
     model_with_tools = chat_model.bind_tools(tools)
     tool_node = ToolNode(tools)
+    tool_names = [getattr(t, "name", str(t)) for t in tools]
 
     def _steps(messages) -> int:
         return sum(1 for m in messages if isinstance(m, AIMessage) and getattr(m, "tool_calls", None))
 
     async def agent_node(state: MessagesState) -> Dict[str, Any]:
         messages = [SystemMessage(content=system_prompt)] + list(state["messages"])
-        if _steps(state["messages"]) >= MAX_TOOL_STEPS:
+        step = _steps(state["messages"])
+        bound = step < MAX_TOOL_STEPS
+        if not bound:
             messages.append(HumanMessage(content="（工具调用已达上限，请直接根据已有结果给出最终答复，不要再调用工具）"))
-            response = await chat_model.ainvoke(messages)
-        else:
-            response = await model_with_tools.ainvoke(messages)
+        log_llm_request(
+            stage="react_agent.agent_node",
+            request_params={"step": step + 1, "tools_bound": bound, "tools": tool_names},
+            model_config=model_config,
+            show_think=show_think,
+            messages=messages,
+        )
+        started = time.perf_counter()
+        model = model_with_tools if bound else chat_model
+        response = await model.ainvoke(messages, config={"callbacks": [LlmTraceCallback(stage="react_agent.agent_node")]})
+        log_llm_response(
+            stage="react_agent.agent_node",
+            response=response,
+            elapsed_ms=(time.perf_counter() - started) * 1000,
+        )
+        logger.info(
+            f"[agent-react] agent 节点 step={step + 1}/{MAX_TOOL_STEPS} "
+            f"tool_calls={[tc.get('name') for tc in (getattr(response, 'tool_calls', None) or [])]}"
+        )
         return {"messages": [response]}
+
+    async def tools_node(state: MessagesState) -> Dict[str, Any]:
+        """执行 tool_calls（ToolNode）+ 打印每个工具的结果（观测用）"""
+        result = await tool_node.ainvoke(state)
+        for message in result.get("messages") or []:
+            name = getattr(message, "name", None) or "tool"
+            content = str(getattr(message, "content", "") or "")
+            logger.info(f"[agent-react] 工具结果 {name}: {content[:300]}")
+        return result
 
     def route(state: MessagesState) -> str:
         last = state["messages"][-1]
@@ -317,7 +376,7 @@ def build_react_graph(chat_model, tools: List[Any], system_prompt: str):
 
     graph = StateGraph(MessagesState)
     graph.add_node("agent", agent_node)
-    graph.add_node("tools", tool_node)
+    graph.add_node("tools", tools_node)
     graph.add_edge(START, "agent")
     graph.add_conditional_edges("agent", route, {"tools": "tools", END: END})
     graph.add_edge("tools", "agent")

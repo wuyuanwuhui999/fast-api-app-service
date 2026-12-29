@@ -17,14 +17,35 @@ logger = logging.getLogger(__name__)
 
 # 只允许出现在 sql_condition 里的 music 相关标识符（防止大模型臆造字段/表）
 ALLOWED_TABLES = ("music", "music_like", "music_favorite_list", "music_favorite_directory",
-                  "music_category", "music_category_relation")
+                  "music_category", "music_category_relation", "music_record",
+                  "music_play_stat", "music_user_play_stat",
+                  "music_category_play_stat", "music_user_category_play_stat")
 
 # 禁止出现的关键字（只允许只读查询）
+# 注意：按「整词」匹配（\b 边界），且会先去掉字符串字面量再检查：
+#   - create_time / update_time / is_deleted 这类列名不会被误伤（create 后面是 _ 不算词边界）
+#   - LIKE '%Call Me%' 这种字面量里的单词也不会被误伤
+#   - UNION 整词一律禁止（之前只禁 "union select"，union all select 能绕过）
 FORBIDDEN_KEYWORDS = (
-    "insert", "update", "delete", "drop", "truncate", "alter", "create", "replace",
-    "grant", "revoke", "load_file", "outfile", "information_schema", "sleep(", "benchmark(",
-    "procedure", "call ", "union select"
+    "insert", "update", "delete", "drop", "truncate", "alter", "create", "replace", "rename",
+    "grant", "revoke", "load_file", "outfile", "dumpfile", "information_schema",
+    "procedure", "call", "handler", "union", "into", "lock", "set", "use", "show", "do",
+    "sleep", "benchmark",
 )
+
+_FORBIDDEN_KEYWORD_PATTERNS = tuple(
+    (kw, re.compile(rf"\b{re.escape(kw)}\b", re.IGNORECASE)) for kw in FORBIDDEN_KEYWORDS
+)
+
+# 危险模式（系统库 / 文件 / 系统函数 / 时间盲注）
+_FORBIDDEN_PATTERNS = (
+    (re.compile(r"\b(information_schema|performance_schema|mysql|sys)\s*\.", re.IGNORECASE), "系统库"),
+    (re.compile(r"\binto\s+(outfile|dumpfile)\b", re.IGNORECASE), "INTO OUTFILE"),
+    (re.compile(r"@@|\b(user|version|database|schema|load_file)\s*\(", re.IGNORECASE), "系统函数"),
+)
+
+# 单/双引号字符串字面量（做关键字检查前先剥掉）
+_STRING_LITERAL_PATTERN = re.compile(r"'[^']*'|\"[^\"]*\"")
 
 # sql_condition 长度上限（防止大模型输出超长条件）
 MAX_CONDITION_LENGTH = 2000
@@ -408,14 +429,19 @@ def validate_sql_condition(condition: Optional[str]) -> tuple:
     if "--" in probe or "/*" in probe or "#" in probe:
         return False, "查询条件里不允许出现注释"
     lowered = probe.lower()
-    for kw in FORBIDDEN_KEYWORDS:
-        if kw in lowered:
+    # 先剥掉字符串字面量（LIKE '%Call Me%' 这类内容不是 SQL 关键字），再做整词检查
+    bare = _STRING_LITERAL_PATTERN.sub("''", lowered)
+    for kw, pattern in _FORBIDDEN_KEYWORD_PATTERNS:
+        if pattern.search(bare):
             return False, f"查询条件里不允许出现 {kw.upper()} 等写操作/危险函数"
+    for pattern, name in _FORBIDDEN_PATTERNS:
+        if pattern.search(bare):
+            return False, f"查询条件里不允许出现{name}"
 
     # 表名白名单：出现 FROM/JOIN 时，后面的标识符必须是允许的表
     for m in re.finditer(r"\b(?:from|join)\s+([A-Za-z_][A-Za-z0-9_]*)", lowered):
         table = m.group(1)
-        if table not in ALLOWED_TABLES and not table.startswith("music"):
+        if table not in ALLOWED_TABLES:
             return False, f"查询条件里不允许访问表 {table}"
 
     return True, ""

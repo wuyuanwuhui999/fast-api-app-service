@@ -33,11 +33,14 @@ run_case() {
   local name="$1" ports="$2"
   shift 2
   local p missing=""
-  IFS=',' read -ra ps <<< "$ports"
-  for p in "${ps[@]}"; do
-    [[ -z "$p" ]] && continue
-    port_open "$p" || missing="$missing $p"
-  done
+  if [[ -n "$ports" ]]; then
+    local ps=()
+    IFS=',' read -ra ps <<< "$ports"
+    for p in "${ps[@]}"; do
+      [[ -z "$p" ]] && continue
+      port_open "$p" || missing="$missing $p"
+    done
+  fi
   if [[ -n "$missing" ]]; then
     printf "SKIP  %-34s 服务未启动，缺端口:%s\n" "$name" "$missing"
     skip=$((skip + 1))
@@ -59,6 +62,9 @@ run_case() {
 }
 
 echo "=== 回归校验（入口：test/run.sh）==="
+
+# SQL 条件校验白名单（纯本地校验，不需要服务）：create_time/update_time 不误伤、UNION 整词禁止、表名严格白名单
+run_case verify_sql_condition_validator.py ""
 
 # 音乐：分类列表 / 歌曲详情（会员掩码）/ 圈子列表
 run_case verify_music_category_list.py 4002 BASE_URL=http://127.0.0.1:4002
