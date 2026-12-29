@@ -270,24 +270,6 @@ async def websocket_gateway_chat(
     )
 
 
-@app.websocket("/service/agent/ws/chat")
-async def websocket_gateway_agent(
-        websocket: WebSocket,
-        token: Optional[str] = None,
-):
-    """
-    Agent WebSocket网关 - 代理WebSocket连接到agent服务
-    认证信息通过URL参数token传递
-    """
-    await websocket_proxy(
-        websocket=websocket,
-        token=token,
-        service_name="agent-service",
-        target_path="/service/agent/ws/chat",
-        gateway_name="AgentWebSocketGateway"
-    )
-
-
 @app.websocket("/service/circle/ws")
 async def websocket_gateway_circle(
         websocket: WebSocket,

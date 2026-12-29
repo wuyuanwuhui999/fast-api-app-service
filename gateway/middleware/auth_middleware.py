@@ -40,7 +40,6 @@ class AuthMiddleware(BaseHTTPMiddleware):
     # WebSocket路径（需要特殊处理）
     WEBSOCKET_PATHS: Set[str] = {
         "/service/chat/ws/chat",
-        "/service/agent/ws/chat",
         "/service/circle/ws",
     }
 

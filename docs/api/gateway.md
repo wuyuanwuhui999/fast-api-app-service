@@ -30,7 +30,6 @@ URL 格式 `/service/{模块名}/**`，按 `SERVICE_MAPPING` 映射到 `{模块�
 | WebSocket 路径 | 目标服务 |
 |----------------|----------|
 | /service/chat/ws/chat | chat-service |
-| /service/agent/ws/chat | agent-service |
 | /service/circle/ws | circle-service |
 
 ## 鉴权（AuthMiddleware）

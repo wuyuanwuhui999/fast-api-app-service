@@ -205,6 +205,27 @@ class AgentRepository:
             logger.error(f"关键词查歌失败: {str(e)}", exc_info=True)
             return []
 
+    async def get_pending_vip_order(self, user_id: str) -> Optional[Dict[str, Any]]:
+        """查询用户是否已有待支付会员订单（vip_order.pay_status = 0），有则返回 orderNo/packageName/price。
+
+        会员工具 createVipOrder 用：同一用户已有待支付订单时不再重复下单，提示先去支付。
+        """
+        try:
+            row = self.db.execute(
+                text("""
+                    SELECT order_no AS orderNo, package_name AS packageName, price
+                    FROM vip_order
+                    WHERE user_id = :user_id AND pay_status = 0
+                    ORDER BY id DESC
+                    LIMIT 1
+                """),
+                {"user_id": user_id}
+            ).mappings().first()
+            return dict(row) if row else None
+        except Exception as e:
+            logger.error(f"查询待支付会员订单失败: {str(e)}", exc_info=True)
+            return None
+
     async def get_user_like_status(self, user_id: str, music_id: int) -> int:
         """获取用户对音乐的点赞状态"""
         try:

@@ -1,4 +1,4 @@
-from fastapi import FastAPI, WebSocket  # 添加 WebSocket 导入
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from agent.routers import agent_router
 from common.config.common_database import engine, Base

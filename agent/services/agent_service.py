@@ -146,14 +146,14 @@ class AgentService:
         from common.services.llm_service import get_music_system_prompt
         return get_music_system_prompt(user_id)
 
-    async def chat_with_websocket(
+    async def chat_stream(
             self,
             user_id: str,
             chat_params: AgentParamsEntity
     ) -> AsyncGenerator[str, None]:
         """
-        WebSocket聊天处理
-        
+        Agent 对话（HTTP 流式）：逐个分片产出文本，结尾 [completed]
+
         Args:
             user_id: 用户ID（由网关验证后传递）
             chat_params: 聊天参数
@@ -245,7 +245,7 @@ class AgentService:
             asyncio.create_task(self.save_chat_history_async(chat_entity))
 
         except Exception as e:
-            logger.error(f"[AgentService] WebSocket chat error: {str(e)}", exc_info=True)
+            logger.error(f"[AgentService] chat_stream error: {str(e)}", exc_info=True)
             yield f"Error occurred: {str(e)}"
             yield "[completed]"
 
@@ -375,6 +375,9 @@ class AgentService:
             return {
                 "last_music_ids": doc.get("last_music_ids") or [],
                 "last_favorite_name": doc.get("last_favorite_name"),
+                "pending_vip_order": doc.get("pending_vip_order"),
+                "pending_vip_pay": doc.get("pending_vip_pay"),
+                "last_vip_order": doc.get("last_vip_order"),
             }
         except Exception as e:
             logger.warning(f"[AgentService] 读取 ReAct 工具上下文失败: {e}")
@@ -390,6 +393,10 @@ class AgentService:
                     "chat_id": chat_id,
                     "last_music_ids": list(snapshot.get("last_music_ids") or []),
                     "last_favorite_name": snapshot.get("last_favorite_name"),
+                    # 会员购买：待确认的下单/支付、刚创建的订单（跨轮次确认用）
+                    "pending_vip_order": snapshot.get("pending_vip_order"),
+                    "pending_vip_pay": snapshot.get("pending_vip_pay"),
+                    "last_vip_order": snapshot.get("last_vip_order"),
                     "update_time": datetime.utcnow(),
                 }},
                 upsert=True,
@@ -689,7 +696,7 @@ class AgentService:
         """异步保存聊天记录（MySQL 双写）。
 
         注意：必须用独立的 SessionLocal，不能用请求作用域的 self.agent_repository ——
-        WebSocket 关闭后请求 Session 会被回收，后台任务再写就会失败丢记录。
+        请求结束后请求级 Session 会被回收，后台任务再写就会失败丢记录。
         """
         db = SessionLocal()
         try:
