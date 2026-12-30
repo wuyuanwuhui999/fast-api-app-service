@@ -272,9 +272,9 @@ class AgentService:
             MAX_TOOL_STEPS,
             ReActContext,
             build_history_messages,
-            build_music_tools,
             build_react_graph,
             build_react_system_prompt,
+            build_react_tools,
         )
 
         chat_model = await self._create_chat_model(model_config, chat_params.showThink)
@@ -291,7 +291,7 @@ class AgentService:
                 f"last_favorite_name={ctx.last_favorite_name}"
             )
 
-        tools = build_music_tools(ctx, self.agent_repository, self.db, user_id)
+        tools = build_react_tools(ctx, self.agent_repository, self.db, user_id)
         graph = build_react_graph(
             chat_model, tools, build_react_system_prompt(user_id),
             model_config=model_config, show_think=chat_params.showThink,
