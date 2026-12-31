@@ -8,6 +8,12 @@ from fastapi.logger import logger
 from common.config.common_database import get_db, SessionLocal
 from common.utils.result_util import ResultEntity, ResultUtil
 from music.repositories.music_repository import MusicRepository
+from music.repositories.music_favorite_directory_repository import MusicFavoriteDirectoryRepository
+from music.repositories.music_like_repository import MusicLikeRepository
+from music.repositories.music_record_repository import MusicRecordRepository
+from music.repositories.music_play_stat_repository import MusicPlayStatRepository
+from music.repositories.music_author_favorite_repository import MusicAuthorFavoriteRepository
+from music.repositories.music_search_repository import MusicSearchRepository
 from music.schemas.music_favorite_schema import FavoriteDirectoryUpdateSchema
 from music.schemas.music_query_schema import MusicQuerySchema
 from music.schemas.music_record_schema import InsertMusicRecordSchema
@@ -21,7 +27,14 @@ class MusicService:
 
     def __init__(self, db: Session = Depends(get_db)):
         self.db = db
-        self.music_repository = MusicRepository(db)
+        # 按业务域拆分的仓储（多表查询原生 SQL、单表增删改查 ORM，见 music/repositories/）
+        self.music_repository = MusicRepository(db)                          # 基础曲库：分类/歌手/推荐/详情
+        self.favorite_repository = MusicFavoriteDirectoryRepository(db)      # 收藏夹 + 收藏夹里的歌
+        self.like_repository = MusicLikeRepository(db)                       # 点赞（收藏的音乐）
+        self.record_repository = MusicRecordRepository(db)                   # 播放记录
+        self.play_stat_repository = MusicPlayStatRepository(db)              # 播放统计 UPSERT
+        self.author_favorite_repository = MusicAuthorFavoriteRepository(db)  # 收藏歌手
+        self.search_repository = MusicSearchRepository(db)                   # 搜索（关键词/SQL条件/多条件）
         # 智能搜索（searchMode=smart）用到的缓存表 / 模型配置
         from music.repositories.music_search_sql_repository import MusicSearchSqlRepository
         from common.repositories.model_config_repository import ModelConfigRepository
@@ -342,7 +355,7 @@ class MusicService:
                 return ResultUtil.fail(msg="用户ID不能为空", data=None)
 
             # 查询用户喜欢的歌手列表
-            author_list = self.music_repository.get_favorite_authors_by_user_id(
+            author_list = self.author_favorite_repository.get_favorite_authors_by_user_id(
                 user_id=user_id
             )
 
@@ -377,15 +390,15 @@ class MusicService:
                 return ResultUtil.fail(msg="歌手ID不能为空", data=None)
 
             # 检查歌手是否存在
-            if not self.music_repository.check_author_exists(author_id):
+            if not self.author_favorite_repository.check_author_exists(author_id):
                 return ResultUtil.fail(msg=f"歌手不存在: author_id={author_id}", data=None)
 
             # 检查是否已喜欢
-            if self.music_repository.check_favorite_exists(user_id, author_id):
+            if self.author_favorite_repository.check_favorite_exists(user_id, author_id):
                 return ResultUtil.fail(msg="已喜欢该歌手，无需重复添加", data=None)
 
             # 添加喜欢的歌手
-            success = self.music_repository.insert_favorite_author(user_id, author_id)
+            success = self.author_favorite_repository.insert_favorite_author(user_id, author_id)
 
             if success:
                 return ResultUtil.success(data=1, msg="添加喜欢歌手成功")
@@ -420,11 +433,11 @@ class MusicService:
                 return ResultUtil.fail(msg="歌手ID不能为空", data=None)
 
             # 检查是否已喜欢
-            if not self.music_repository.check_favorite_exists(user_id, author_id):
+            if not self.author_favorite_repository.check_favorite_exists(user_id, author_id):
                 return ResultUtil.fail(msg="未喜欢该歌手，无需删除", data=None)
 
             # 删除喜欢的歌手
-            success = self.music_repository.delete_favorite_author(user_id, author_id)
+            success = self.author_favorite_repository.delete_favorite_author(user_id, author_id)
 
             if success:
                 return ResultUtil.success(data=1, msg="取消喜欢歌手成功")
@@ -476,7 +489,7 @@ class MusicService:
                 return ResultUtil.fail(msg="开始时间不能晚于结束时间", data=None)
 
             # 查询播放记录
-            music_list, total = self.music_repository.get_music_record_with_times(
+            music_list, total = self.record_repository.get_music_record_with_times(
                 user_id=user_id,
                 start_date=start_date,
                 end_date=end_date,
@@ -504,7 +517,7 @@ class MusicService:
         session = None
         try:
             session = SessionLocal()
-            repository = MusicRepository(session)
+            repository = MusicPlayStatRepository(session)
             repository.increment_music_user_play_stat(user_id, music_id, play_time)
             repository.increment_music_play_stat(music_id, play_time)
             if category_id and category_id > 0:
@@ -549,7 +562,7 @@ class MusicService:
                 return ResultUtil.fail(msg=f"音乐不存在: musicId={record_data.musicId}", data=None)
 
             # 插入播放记录（同步、是唯一的事实来源）
-            result = self.music_repository.insert_music_record(
+            result = self.record_repository.insert_music_record(
                 music_id=record_data.musicId,
                 user_id=user_id,
                 platform=record_data.platform,
@@ -609,7 +622,7 @@ class MusicService:
                 return ResultUtil.fail(msg="播放时长不能为负数", data=None)
 
             # 行锁读旧值（SELECT ... FOR UPDATE），同一 record 并发上报时串行化
-            record = self.music_repository.get_music_record_for_update(record_id, user_id)
+            record = self.record_repository.get_music_record_for_update(record_id, user_id)
             if not record:
                 self.db.rollback()
                 return ResultUtil.fail(msg=f"播放记录不存在: recordId={record_id}", data=None)
@@ -618,7 +631,7 @@ class MusicService:
             new_duration = int(play_duration)
 
             # 上限：不超过歌曲总时长（music.duration，秒）
-            music_total = self.music_repository.get_music_total_duration(record["music_id"])
+            music_total = self.record_repository.get_music_total_duration(record["music_id"])
             if music_total and music_total > 0 and new_duration > music_total:
                 new_duration = music_total
 
@@ -631,7 +644,7 @@ class MusicService:
                 )
 
             delta = new_duration - old_duration
-            self.music_repository.update_music_record_play_duration(record_id, new_duration)
+            self.record_repository.update_music_record_play_duration(record_id, new_duration)
             self.db.commit()
 
             # 统计表异步累加时长：不阻塞响应、失败只记 warning，不影响明细更新（不回滚）
@@ -663,7 +676,7 @@ class MusicService:
         session = None
         try:
             session = SessionLocal()
-            repository = MusicRepository(session)
+            repository = MusicPlayStatRepository(session)
             repository.increment_music_user_play_stat_duration(user_id, music_id, duration, play_time)
             repository.increment_music_play_stat_duration(music_id, duration, play_time)
             if category_id and category_id > 0:
@@ -709,7 +722,7 @@ class MusicService:
                 return ResultUtil.fail(msg=f"音乐不存在: musicId={music_id}", data=None)
 
             # 添加收藏
-            result = self.music_repository.insert_music_like(
+            result = self.like_repository.insert_music_like(
                 music_id=music_id,
                 user_id=user_id
             )
@@ -753,11 +766,11 @@ class MusicService:
                 return ResultUtil.fail(msg="音乐ID不能为空", data=None)
 
             # 检查是否已收藏
-            if not self.music_repository.check_music_like_exists(music_id, user_id):
+            if not self.like_repository.check_music_like_exists(music_id, user_id):
                 return ResultUtil.fail(msg="您尚未收藏该音乐", data=None)
 
             # 取消收藏
-            success = self.music_repository.delete_music_like(
+            success = self.like_repository.delete_music_like(
                 music_id=music_id,
                 user_id=user_id
             )
@@ -805,7 +818,7 @@ class MusicService:
                 page_size = 500
 
             # 查询收藏音乐列表
-            music_list, total = self.music_repository.get_music_like_list(
+            music_list, total = self.like_repository.get_music_like_list(
                 user_id=user_id,
                 page_num=page_num,
                 page_size=page_size
@@ -884,7 +897,7 @@ class MusicService:
     def _normal_search(self, user_id: str, keyword: str, page_num: int, page_size: int,
                        msg: Optional[str] = None) -> ResultEntity:
         """普通搜索（song_name / author_name / album_name 模糊匹配），智能模式的降级目标。"""
-        music_list, total = self.music_repository.search_music_by_keyword(
+        music_list, total = self.search_repository.search_music_by_keyword(
             keyword=keyword,
             user_id=user_id,
             page_num=page_num,
@@ -933,7 +946,7 @@ class MusicService:
                         )
                         cached = self.search_sql_repository.get_by_keyword(cache_key, user_id)
                     try:
-                        music_list, total = self.music_repository.search_music_by_condition(
+                        music_list, total = self.search_repository.search_music_by_condition(
                             condition=cached.sql_condition, keyword=keyword, user_id=user_id,
                             page_num=page_num, page_size=page_size
                         )
@@ -991,7 +1004,7 @@ class MusicService:
 
             # ---- 5. 分页执行（LIMIT/OFFSET 加在 SQL 外层）----
             try:
-                music_list, total = self.music_repository.search_music_by_condition(
+                music_list, total = self.search_repository.search_music_by_condition(
                     condition=condition, keyword=keyword, user_id=user_id,
                     page_num=page_num, page_size=page_size
                 )
@@ -1052,7 +1065,7 @@ class MusicService:
                 page_size = 500
 
             # 执行查询
-            music_list, total = self.music_repository.query_music_by_conditions(
+            music_list, total = self.search_repository.query_music_by_conditions(
                 user_id=user_id,
                 song_name=song_name,
                 author_name=author_name,
@@ -1114,7 +1127,7 @@ class MusicService:
 
             # music_id 可以为空：不传时 SQL 里 t3.music_id = NULL 不匹配，checked 全部为 0
             # 获取收藏夹列表
-            directory_list = self.music_repository.get_favorite_directory_list(
+            directory_list = self.favorite_repository.get_favorite_directory_list(
                 user_id=user_id,
                 music_id=music_id
             )
@@ -1156,7 +1169,7 @@ class MusicService:
                 return ResultUtil.fail(msg="收藏夹名称不能超过100个字符", data=None)
 
             # 创建收藏夹
-            result = self.music_repository.create_favorite_directory(
+            result = self.favorite_repository.create_favorite_directory(
                 user_id=user_id,
                 name=name
             )
@@ -1197,7 +1210,7 @@ class MusicService:
                 return ResultUtil.fail(msg="收藏夹ID不能为空", data=None)
 
             # 删除收藏夹
-            success = self.music_repository.delete_favorite_directory(
+            success = self.favorite_repository.delete_favorite_directory(
                 user_id=user_id,
                 directory_id=directory_id
             )
@@ -1250,7 +1263,7 @@ class MusicService:
                 page_size = 500
 
             # 查询音乐列表
-            music_list, total = self.music_repository.get_music_list_by_favorite_id(
+            music_list, total = self.favorite_repository.get_music_list_by_favorite_id(
                 user_id=user_id,
                 favorite_id=favorite_id,
                 page_num=page_num,
@@ -1294,7 +1307,7 @@ class MusicService:
                 return ResultUtil.fail(msg="收藏夹名称不能超过100个字符", data=None)
 
             # 更新收藏夹名称
-            success = self.music_repository.update_favorite_directory(
+            success = self.favorite_repository.update_favorite_directory(
                 user_id=user_id,
                 favorite_id=update_data.id,
                 new_name=name
@@ -1333,7 +1346,7 @@ class MusicService:
                 return ResultUtil.fail(msg="音乐ID不能为空", data=None)
 
             # 查询收藏数量
-            count = self.music_repository.is_music_favorite(
+            count = self.favorite_repository.is_music_favorite(
                 user_id=user_id,
                 music_id=music_id
             )
@@ -1383,7 +1396,7 @@ class MusicService:
                 return ResultUtil.fail(msg=f"音乐不存在: musicId={music_id}", data=None)
 
             # 添加音乐到收藏夹
-            insert_count = self.music_repository.insert_music_favorite(
+            insert_count = self.favorite_repository.insert_music_favorite(
                 user_id=user_id,
                 music_id=music_id,
                 favorite_ids=favorite_ids

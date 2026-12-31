@@ -81,6 +81,11 @@
 
 分层原则：router → service → repository → model，使用 async/await 语法。
 
+仓储写法约定（music 模块示例，见 `music/repositories/`）：
+- **多表查询（JOIN / 子查询 / 聚合）用原生 SQL**（`db.execute(text(...))`），一个方法内 count/校验也写进同一条原生 SQL；
+- **简单单表增删改查用 ORM**（`db.query(...)`）；
+- 一个大仓储按业务域拆成多个文件（`music_*_repository.py`），共用的行 → 字典转换放 `music_mapper.py`。
+
 ## 接口文档索引
 
 完整接口文档在 `docs/api/` 目录，按模块拆分：
