@@ -15,21 +15,7 @@ from common.config.common_database import get_db, SessionLocal
 from common.utils.result_util import ResultUtil
 from agent.repositories.agent_repository import AgentRepository
 from agent.schemas.agent_schema import AgentParamsEntity, ChatHistorySchema, ChatModelSchema, MusicSchema
-from agent.tools.agent_tool import (
-    TOOL_NAMES,
-    build_tool_selection_system_prompt,
-    execute_tool,
-    parse_tool_selection,
-)
-from agent.services.llm_logger import (
-    LlmTraceCallback,
-    log_llm_request,
-    log_llm_response,
-    log_model_instance,
-    log_tool_plan,
-    log_tool_sql,
-    log_tool_user_status,
-)
+from agent.services.llm_logger import log_model_instance
 import os
 from pymongo import MongoClient
 
@@ -57,8 +43,13 @@ class AgentService:
     MUSIC_TAG_FIELDS = ("id", "songName", "authorName", "albumName", "cover", "localPlayUrl", "localPreviewUrl",
                         "label", "isLike", "isFavorite", "duration", "needVip", "isPreview")
 
-    # 无法提取查询 SQL、也没有匹配到工具时的统一回复
+    # ReAct 正常结束但没有给出回答时的统一回复
     APOLOGY_TEXT = "抱歉，我只能回答与音乐相关的问题。请尝试询问关于歌曲、歌手、专辑或音乐标签的问题。"
+    # 模型不支持原生 tool calling（如 gemma4 系）时的提示（不再回落到旧路径）
+    TOOL_UNSUPPORTED_TEXT = ("当前模型不支持工具调用（tool calling），无法完成这类请求。"
+                             "请换用支持 tool calling 的模型（如 deepseek-v4-flash、qwen-plus）后再试。")
+    # ReAct 图执行异常且未执行任何工具时的通用提示
+    REACT_ERROR_TEXT = "抱歉，处理请求时出现异常，请稍后重试。"
 
     def __init__(self, db: Session = Depends(get_db)):
         self.agent_repository = AgentRepository(db)
@@ -137,15 +128,6 @@ class AgentService:
         except Exception as e:
             logger.error(f"[AgentService] 保存会话上下文失败: {e}")
 
-    def get_music_system_prompt(self, user_id: str) -> str:
-        """获取音乐查询系统提示词（包含当前用户ID）。
-
-        提示词正文已抽到 common/services/llm_service.py，这里保留同名方法做委托，
-        避免外部调用方（以及 Spring 侧对齐）被破坏。
-        """
-        from common.services.llm_service import get_music_system_prompt
-        return get_music_system_prompt(user_id)
-
     async def chat_stream(
             self,
             user_id: str,
@@ -199,30 +181,34 @@ class AgentService:
             #    过程中实时吐出「正在调用工具 / 工具结果」进度，最终回答再分片流式返回
             holder: Dict[str, Any] = {}
             final_text = ""
+            react_error = ""
             try:
                 async for piece in self._react_stream(model_config, chat_params, user_id, history, holder):
                     yield piece
                 final_text = holder.get("final_text") or ""
             except Exception as e:
-                logger.warning(f"[AgentService] ReAct 多工具调用异常: {str(e)}", exc_info=True)
+                react_error = str(e)
+                logger.warning(f"[AgentService] ReAct 多工具调用异常: {react_error}", exc_info=True)
                 final_text = holder.get("final_text") or ""
 
             if not final_text:
                 react_ctx = holder.get("ctx")
                 if react_ctx is not None and getattr(react_ctx, "tool_calls", 0) > 0:
-                    # 已经执行过工具（创建/删除/添加等写操作可能已生效）：
-                    # 不能再回落到旧的「两阶段判定」路径，否则同一批操作会被重复执行一遍
+                    # 已经执行过工具（创建/删除/添加等写操作可能已生效）：不能重试，明确告知用户先确认
                     logger.warning(
                         f"[AgentService] ReAct 中途失败且已执行 {react_ctx.tool_calls} 次工具，"
-                        f"不再回落旧路径（避免重复执行已完成的操作）"
+                        f"不再重试（避免重复执行已完成的操作）"
                     )
                     final_text = "抱歉，本次操作处理过程中出现异常，已经执行的部分可能已生效，请先刷新确认后再重试。"
                 else:
-                    # 还没执行任何工具：安全地回落到旧的「两阶段判定」路径（模型不支持 tool calling 等场景）
-                    logger.info("[AgentService] ReAct 未执行任何工具，回落到两阶段判定路径")
-                    final_text = await self._legacy_chat(
-                        chat_params.prompt, model_config, chat_params.showThink, user_id, history
-                    )
+                    # 未执行任何工具：不再回落旧路径。模型不支持 tool calling 时给明确提示，其它异常给通用提示
+                    low = react_error.lower()
+                    if "tool" in low and any(k in low for k in ("not support", "unsupported", "does not support")):
+                        logger.warning(f"[AgentService] 当前模型不支持 tool calling: {react_error}")
+                        final_text = self.TOOL_UNSUPPORTED_TEXT
+                    else:
+                        logger.warning(f"[AgentService] ReAct 未执行任何工具即失败: {react_error}")
+                        final_text = self.REACT_ERROR_TEXT
                 chunk_size = 50
                 for idx in range(0, len(final_text), chunk_size):
                     yield final_text[idx:idx + chunk_size]
@@ -408,213 +394,6 @@ class AgentService:
         except Exception as e:
             logger.warning(f"[AgentService] 保存 ReAct 工具上下文失败: {e}")
 
-    async def _legacy_chat(
-            self,
-            prompt: str,
-            model_config: ChatModelSchema,
-            show_think: bool,
-            user_id: str,
-            history: Optional[List[tuple]] = None
-    ) -> str:
-        """旧的「两阶段判定」路径：先生成 SQL（action=search/tool/none），不能转 SQL 时选一个工具执行。
-
-        仅作为 ReAct 路径失败时（模型不支持 tool calling / 图执行异常）的兜底。
-        """
-        intent_result = await self._extract_music_intent(
-            prompt, model_config, show_think, user_id, history=history
-        )
-
-        action = str(
-            intent_result.get("action")
-            or ("search" if intent_result.get("is_music_related", False) else "none")
-        ).strip().lower()
-        sql_condition = (intent_result.get("sql_condition") or "").strip()
-
-        if action != "search" or not sql_condition:
-            tool_reply = await self._handle_tool_intent(prompt, model_config, show_think, user_id, history)
-            return tool_reply or self.APOLOGY_TEXT
-
-        music_list = await self._execute_music_query(
-            intent_result.get("sql_condition", ""),
-            intent_result.get("search_keyword", ""),
-            user_id
-        )
-        if music_list:
-            response_text = self._format_music_response(music_list, intent_result.get("explanation", ""))
-            response_text += self._format_music_tag(music_list)
-            return response_text
-        return "抱歉，没有找到符合您要求的音乐。请尝试其他关键词或描述。"
-
-    async def _extract_music_intent(
-            self,
-            prompt: str,
-            model_config: ChatModelSchema,
-            show_think: bool,
-            user_id: str,
-            history: Optional[List[tuple]] = None
-    ) -> Dict[str, Any]:
-        """使用AI提取音乐意图并生成查询SQL条件。
-
-        NL2SQL 的提示词 / 模型创建 / JSON 清洗解析已抽到 common/services/llm_service.py
-        （music 模块的智能搜索复用同一份实现），这里只保留 agent 特有的日志与降级。
-
-        Args:
-            history: 历史会话上下文 [(role, content), ...]（来自 MongoDB，用于多轮对话）
-
-        Returns:
-            dict: {action, is_music_related, explanation, search_type, search_keyword,
-                   sql_condition, join_tables}
-        """
-        try:
-            from common.services.llm_service import generate_music_sql
-
-            result = await generate_music_sql(
-                prompt=prompt,
-                model_config=model_config,
-                user_id=user_id,
-                history=history
-            )
-            logger.info(f"[AgentService] 意图提取结果: {result}")
-            # ---- 观测：LLM 生成的「工具计划」（意图 + 待执行 SQL 条件） ----
-            log_tool_plan(result)
-            return result
-
-        except Exception as e:
-            logger.error(f"[AgentService] 意图提取失败: {str(e)}")
-            return await self._fallback_intent_extraction(prompt)
-
-    async def _fallback_intent_extraction(self, prompt: str) -> Dict[str, Any]:
-        """降级的意图提取方法（规则匹配，委托 common/services/llm_service.py）"""
-        from common.services.llm_service import fallback_intent_extraction
-        return fallback_intent_extraction(prompt)
-
-    async def _handle_tool_intent(
-            self,
-            prompt: str,
-            model_config: ChatModelSchema,
-            show_think: bool,
-            user_id: str,
-            history: Optional[List[tuple]] = None
-    ) -> Optional[str]:
-        """操作类请求的工具调用：让大模型从工具清单里选一个工具 -> 服务端执行 -> 返回话术。
-
-        返回 None 表示没有匹配到任何工具，调用方据此回复「只能回答与音乐相关的问题」。
-        """
-        try:
-            chat_model = await self._create_chat_model(model_config, show_think)
-            if chat_model is None:
-                return None
-
-            messages = [("system", build_tool_selection_system_prompt())]
-            if history:
-                messages.extend(history)
-            messages.append(("human", f"用户输入: {prompt}"))
-
-            # ---- 观测：打印发给大模型的参数 + 完整提示词 + 工具清单 ----
-            log_llm_request(
-                stage="_handle_tool_intent（工具选择）",
-                request_params={
-                    "user_id": user_id,
-                    "prompt(用户输入)": prompt,
-                    "showThink": show_think,
-                    "modelId": getattr(model_config, "id", None),
-                    "messages条数": len(messages),
-                    "可用工具": TOOL_NAMES,
-                },
-                model_config=model_config,
-                show_think=show_think,
-                messages=messages,
-            )
-
-            started = time.perf_counter()
-            response = await chat_model.ainvoke(
-                messages,
-                config={"callbacks": [LlmTraceCallback(stage="_handle_tool_intent")]},
-            )
-            log_llm_response(
-                stage="_handle_tool_intent（工具选择）",
-                response=response,
-                elapsed_ms=(time.perf_counter() - started) * 1000,
-            )
-
-            tool_name, params = parse_tool_selection(getattr(response, "content", "") or "")
-
-            # ---- 观测：工具计划（LLM 选中的工具 + 参数） ----
-            log_tool_plan({
-                "explanation": f"非查询类请求 -> 工具选择（可用 {len(TOOL_NAMES)} 个工具）",
-                "search_type": tool_name or "none（没有匹配的工具）",
-                "search_keyword": json.dumps(params, ensure_ascii=False) if params else "",
-                "sql_condition": "（本次不生成 SQL，走工具调用）",
-                "join_tables": TOOL_NAMES,
-            })
-
-            if not tool_name:
-                logger.info("[AgentService] 没有匹配到工具，回复统一提示")
-                return None
-
-            logger.info(f"[AgentService] 调用工具: {tool_name}, 参数={params}")
-            return execute_tool(self.db, user_id, tool_name, params)
-
-        except Exception as e:
-            logger.error(f"[AgentService] 工具调用处理失败: {str(e)}", exc_info=True)
-            return None
-
-    async def _execute_music_query(
-            self,
-            sql_condition: str,
-            keyword: str,
-            user_id: str
-    ) -> List[Dict[str, Any]]:
-        """执行音乐查询并获取点赞/收藏状态"""
-        try:
-            # ---- 观测：工具调用（数据库查询），带上 LLM 生成的 SQL 条件 ----
-            # 与 agent_repository 里实际执行的 SQL 保持一致：SELECT 列表用驼峰别名
-            log_tool_sql(
-                sql=(f"SELECT id, song_name AS songName, author_name AS authorName, album_name AS albumName, "
-                     f"cover, label "
-                     f"FROM music "
-                     f"LEFT JOIN music_like ml ON ml.music_id = music.id AND ml.user_id = :user_id "
-                     f"LEFT JOIN music_favorite_list mfl ON mfl.music_id = music.id AND mfl.user_id = :user_id "
-                     f"LEFT JOIN music_play_stat ps ON ps.music_id = music.id "
-                     f"WHERE {sql_condition or '<空条件，走默认 LIKE 查询>'} LIMIT 20"),
-                params={"keyword": f"%{keyword}%", "user_id": user_id, "limit": 20},
-            )
-
-            music_list = await self.agent_repository.execute_music_query(
-                sql_condition,
-                keyword,
-                limit=20,
-                user_id=user_id
-            )
-
-            logger.info(f"[AgentLLM] 工具调用(数据库查询) 实际返回 {len(music_list)} 行")
-
-            if not music_list:
-                return []
-
-            result = []
-            status_calls = 0
-            for i, music in enumerate(music_list):
-                music_dict = dict(music)
-                # 行内字段已是驼峰（SQL 别名），用户状态字段同样用驼峰，保持一致
-                music_dict['isLike'] = await self.agent_repository.get_user_like_status(user_id, music['id'])
-                music_dict['isFavorite'] = await self.agent_repository.get_user_favorite_status(user_id, music['id'])
-                result.append(music_dict)
-                status_calls += 2
-                # 只打印前 5 条明细，避免刷屏
-                if i < 5:
-                    log_tool_user_status(music.get('id'), music_dict['isLike'], music_dict['isFavorite'])
-
-            logger.info(
-                f"[AgentLLM] 工具调用汇总: 查询命中 {len(result)} 首音乐, "
-                f"用户状态查询 {status_calls} 次 (user_id={user_id})"
-            )
-            return result
-            
-        except Exception as e:
-            logger.error(f"[AgentService] 音乐查询失败: {str(e)}", exc_info=True)
-            return []
-
     def _format_music_tag(self, music_list: List[Dict[str, Any]]) -> str:
         """把 SQL 查询结果以 JSON 列表放进 <music></music> 标签，供前端解析生成音乐列表。
 
@@ -656,17 +435,6 @@ class AgentService:
         except Exception as e:
             logger.error(f"[AgentService] 生成 <music> 标签失败: {str(e)}")
             return ""
-
-    def _format_music_response(self, music_list: List[Dict[str, Any]], explanation: str = "") -> str:
-        """旧「两阶段判定」路径的文本总结。
-
-        只做一句话总结，不再逐条罗列歌曲清单：歌曲明细统一由 <music> 标签下发，
-        前端会把标签内容渲染成表格（序号 / 歌曲名称 / 歌手）。
-        """
-        if not music_list:
-            return "抱歉，没有找到符合您要求的音乐。"
-        head = (explanation or "").strip() or "已为你找到以下歌曲："
-        return f"{head}\n共找到 {len(music_list)} 首歌曲，明细见下方表格。"
 
     async def _create_chat_model(self, model_config: ChatModelSchema, show_think: bool) -> Any:
         """根据模型配置创建对应的聊天模型实例（委托 common/services/llm_service.py）"""

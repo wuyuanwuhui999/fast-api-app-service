@@ -9,12 +9,11 @@
     agent/graph/react_context.py  ReActContext：一次请求的工具上下文 + 跨轮次持久化字段
     agent/tools/music_tool.py     build_music_tools：7 个音乐工具（查歌 / 收藏夹 / 音乐圈）
     agent/tools/pay_tool.py       build_pay_tools：4 个会员工具（查套餐 / 查会员 / 下单 / 支付，两步确认）
-    agent/tools/agent_tool.py     旧的「两阶段判定」工具目录 + 执行器（音乐工具的实际写库逻辑也在这里复用）
     agent/graph/react_agent.py    本文件：提示词 build_react_system_prompt + 组合工具 build_react_tools + 组图 build_react_graph
 
 护栏：
     MAX_TOOL_STEPS 步后不再给模型绑定工具，让它直接收尾（防止死循环）；
-    模型不支持 tool calling（如 gemma 系）会抛异常，调用方捕获后回落到旧的「两阶段判定」路径。
+    模型不支持 tool calling（如 gemma4 系）会抛异常，调用方直接返回「当前模型不支持工具调用」提示（不再回落旧路径）。
 """
 import logging
 import time
@@ -96,7 +95,7 @@ def build_react_graph(chat_model, tools: List[Any], system_prompt: str,
     - ToolNode(tools)：执行模型发出的 tool_calls，结果以 ToolMessage 回填给模型
     - 步数护栏：统计「带 tool_calls 的 AIMessage」数量，达到 MAX_TOOL_STEPS 后不再绑工具，让模型直接收尾
     - 观测：每一步都通过 llm_logger 打印「入参 / 完整 messages / 模型原始返回（含 tool_calls）/ 耗时」，
-      工具执行结果也打日志（与旧两阶段路径的日志格式一致，方便对照排查）
+      工具执行结果也打日志（含 SQL / 收藏夹操作结果，方便排查）
     """
     from agent.services.llm_logger import (
         LlmTraceCallback,

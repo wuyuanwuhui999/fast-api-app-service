@@ -9,20 +9,206 @@
     6. renameFavoriteDirectory(oldName, newName)       重命名收藏夹
     7. shareMusicToCircle(songName?, authorName?, musicIds?, content?, permission?)       把歌分享到音乐圈
 
+文件里分两块：
+    - 文件顶部：收藏夹 / 音乐圈 / 歌曲查询的写库实现（保留的是原 execute_tool 的实现与话术）
+    - build_music_tools()：把上面 7 个操作用 @tool 包成给大模型看的工具（参数 schema + 上下文 + 话术）
+
 工具间数据传递：上一批歌曲 id / 上一步收藏夹名记在 ReActContext，工具参数可省略（模型不用复述 id）。
-真正的写库操作复用旧的「两阶段判定」实现（agent/tools/agent_tool.py 的 execute_tool），保证话术与幂等判重一致。
+会员相关工具（查套餐 / 下单 / 支付）在同目录 pay_tool.py。
 """
 import logging
 from typing import Any, Dict, List, Optional
 
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from agent.graph.react_context import ReActContext
-from agent.tools.agent_tool import MAX_SONGS, execute_tool
 
 logger = logging.getLogger("agent")
 
+# 一屏内的一次性操作最多涉及多少首歌（避免一条指令往收藏夹塞几百首）
+MAX_SONGS = 50
+
+
+# ==================== 收藏夹 / 歌曲解析 ====================
+
+def _find_directory_id(db: Session, user_id: str, name: str) -> Optional[int]:
+    """按「用户 + 收藏夹名称」查收藏夹 id（用户只说名称，id 由服务端解析）"""
+    row = db.execute(
+        text("SELECT id FROM music_favorite_directory WHERE user_id = :user_id AND name = :name LIMIT 1"),
+        {"user_id": user_id, "name": name},
+    ).first()
+    return int(row[0]) if row else None
+
+
+def _find_music(db: Session, song_name: Optional[str] = None, author_name: Optional[str] = None,
+                album_name: Optional[str] = None, music_ids: Optional[List[int]] = None,
+                limit: int = MAX_SONGS) -> List[Dict[str, Any]]:
+    """按 id 或名称条件找歌曲：优先 musicIds，其次 songName/authorName/albumName 模糊匹配"""
+    if music_ids:
+        ids = list(music_ids)[:limit]
+        placeholders = ", ".join(f":id{i}" for i in range(len(ids)))
+        rows = db.execute(
+            text(f"SELECT id, song_name AS songName, author_name AS authorName FROM music "
+                 f"WHERE id IN ({placeholders}) LIMIT :limit"),
+            {**{f"id{i}": v for i, v in enumerate(ids)}, "limit": limit},
+        ).mappings().all()
+        return [dict(row) for row in rows]
+
+    if not any([song_name, author_name, album_name]):
+        return []
+    conditions: List[str] = ["1=1"]
+    values: Dict[str, Any] = {"limit": limit}
+    if song_name:
+        conditions.append("song_name LIKE :song_name")
+        values["song_name"] = f"%{song_name}%"
+    if author_name:
+        conditions.append("author_name LIKE :author_name")
+        values["author_name"] = f"%{author_name}%"
+    if album_name:
+        conditions.append("album_name LIKE :album_name")
+        values["album_name"] = f"%{album_name}%"
+    rows = db.execute(
+        text(f"SELECT id, song_name AS songName, author_name AS authorName FROM music "
+             f"WHERE {' AND '.join(conditions)} LIMIT :limit"),
+        values,
+    ).mappings().all()
+    return [dict(row) for row in rows]
+
+
+def _describe_songs(songs: List[Dict[str, Any]], max_show: int = 3) -> str:
+    shown = "、".join(f"{s.get('authorName') or ''}《{s.get('songName') or ''}》" for s in songs[:max_show])
+    return shown + (f" 等 {len(songs)} 首" if len(songs) > max_show else "")
+
+
+# ==================== 收藏夹 / 音乐圈写库实现 ====================
+
+def _create_favorite_directory(db: Session, user_id: str, name: str) -> str:
+    """创建收藏夹（同名已存在时提示，不重复创建）"""
+    name = (name or "").strip()
+    if not name:
+        return "请告诉我要创建的收藏夹名称。"
+    if _find_directory_id(db, user_id, name):
+        return f"你已经有一个叫「{name}」的收藏夹了，不需要重复创建。"
+    db.execute(
+        text("INSERT INTO music_favorite_directory(name, user_id, create_time, update_time) "
+             "VALUES (:name, :user_id, NOW(), NOW())"),
+        {"name": name, "user_id": user_id},
+    )
+    db.commit()
+    logger.info(f"[agent-music-tool] 创建收藏夹成功: user_id={user_id}, name={name}")
+    return f"已为你创建收藏夹「{name}」。"
+
+
+def _delete_favorite_directory(db: Session, user_id: str, name: str) -> str:
+    """删除收藏夹（music_favorite_list.favorite_id 外键 ON DELETE CASCADE 级联删歌）"""
+    name = (name or "").strip()
+    if not name:
+        return "请告诉我要删除的收藏夹名称。"
+    favorite_id = _find_directory_id(db, user_id, name)
+    if not favorite_id:
+        return f"没有找到名为「{name}」的收藏夹。"
+    row = db.execute(
+        text("SELECT COUNT(*) FROM music_favorite_list WHERE favorite_id = :favorite_id"),
+        {"favorite_id": favorite_id},
+    ).scalar()
+    db.execute(
+        text("DELETE FROM music_favorite_directory WHERE id = :favorite_id AND user_id = :user_id"),
+        {"favorite_id": favorite_id, "user_id": user_id},
+    )
+    db.commit()
+    logger.info(f"[agent-music-tool] 删除收藏夹成功: user_id={user_id}, name={name}, 关联歌曲={row}")
+    return f"已删除收藏夹「{name}」，连同其中的 {row or 0} 首歌曲。"
+
+
+def _rename_favorite_directory(db: Session, user_id: str, old_name: str, new_name: str) -> str:
+    """重命名收藏夹"""
+    old_name = (old_name or "").strip()
+    new_name = (new_name or "").strip()
+    if not old_name or not new_name:
+        return "请告诉我原收藏夹名称和要改成的新名称。"
+    favorite_id = _find_directory_id(db, user_id, old_name)
+    if not favorite_id:
+        return f"没有找到名为「{old_name}」的收藏夹。"
+    if _find_directory_id(db, user_id, new_name):
+        return f"你已经有一个叫「{new_name}」的收藏夹了，换一个名称吧。"
+    db.execute(
+        text("UPDATE music_favorite_directory SET name = :new_name, update_time = NOW() "
+             "WHERE id = :favorite_id AND user_id = :user_id"),
+        {"new_name": new_name, "favorite_id": favorite_id, "user_id": user_id},
+    )
+    db.commit()
+    logger.info(f"[agent-music-tool] 重命名收藏夹成功: user_id={user_id}, {old_name} -> {new_name}")
+    return f"已把收藏夹「{old_name}」重命名为「{new_name}」。"
+
+
+def _add_music_to_favorite(db: Session, user_id: str, favorite_name: str,
+                           song_name: Optional[str] = None, author_name: Optional[str] = None,
+                           album_name: Optional[str] = None,
+                           music_ids: Optional[List[int]] = None) -> str:
+    """把歌曲加入收藏夹（已在该收藏夹里的跳过：music_favorite_list 无唯一约束，这里显式判重）"""
+    favorite_name = (favorite_name or "").strip()
+    if not favorite_name:
+        return "请告诉我要添加到哪个收藏夹。"
+    favorite_id = _find_directory_id(db, user_id, favorite_name)
+    if not favorite_id:
+        return f"没有找到名为「{favorite_name}」的收藏夹，你可以先让我创建它。"
+
+    songs = _find_music(db, song_name, author_name, album_name, music_ids)
+    if not songs:
+        return f"没有找到符合条件「{favorite_name}」要收藏的歌曲，请告诉我歌曲名或歌手名。"
+
+    added = 0
+    for song in songs:
+        exists = db.execute(
+            text("SELECT COUNT(*) FROM music_favorite_list WHERE favorite_id = :favorite_id AND music_id = :music_id"),
+            {"favorite_id": favorite_id, "music_id": song["id"]},
+        ).scalar()
+        if exists:
+            continue
+        db.execute(
+            text("INSERT INTO music_favorite_list(music_id, favorite_id, create_time, update_time) "
+                 "VALUES (:music_id, :favorite_id, NOW(), NOW())"),
+            {"music_id": song["id"], "favorite_id": favorite_id},
+        )
+        added += 1
+    db.commit()
+    logger.info(f"[agent-music-tool] 添加收藏成功: user_id={user_id}, favorite={favorite_name}, 新增={added}/{len(songs)}")
+    if added == 0:
+        return f"这些歌曲都已经在收藏夹「{favorite_name}」里了。"
+    return f"已把 {_describe_songs(songs)} 添加到收藏夹「{favorite_name}」（新增 {added} 首）。"
+
+
+def _share_music_to_circle(db: Session, user_id: str, song_name: Optional[str] = None,
+                           author_name: Optional[str] = None, music_ids: Optional[List[int]] = None,
+                           content: Optional[str] = None, permission: int = 1) -> str:
+    """发音乐圈：写入 circle 表（type='MUSIC'，relation_id = music.id），与 circle 模块 insertCircle 一致"""
+    songs = _find_music(db, song_name, author_name, None, music_ids, limit=3)
+    if not songs:
+        return "请告诉我要分享到音乐圈的歌曲（可以说歌名、歌手，或直接说“这首歌”）。"
+
+    song = songs[0]
+    content = (content or "").strip()
+    if not content:
+        content = f"分享歌曲：{song.get('authorName') or ''} - 《{song.get('songName') or ''}》"
+    try:
+        permission = int(permission or 1)
+    except (TypeError, ValueError):
+        permission = 1
+
+    db.execute(
+        text("INSERT INTO circle(content, imgs, relation_id, type, user_id, permission, create_time, update_time) "
+             "VALUES (:content, NULL, :relation_id, 'MUSIC', :user_id, :permission, NOW(), NOW())"),
+        {"content": content, "relation_id": song["id"], "user_id": user_id, "permission": permission},
+    )
+    db.commit()
+    logger.info(f"[agent-music-tool] 分享音乐圈成功: user_id={user_id}, music_id={song['id']}, content={content}")
+    return f"已把《{song.get('songName') or ''}》分享到音乐圈啦：{content}"
+
+
+# ==================== 给大模型用的 @tool ====================
 
 def build_music_tools(ctx: ReActContext, repository, db, user_id: str) -> List[Any]:
     """构造本次请求的工具集（闭包绑定 ctx / 仓储 / 用户，模型不需要传 userId）。"""
@@ -107,7 +293,7 @@ def build_music_tools(ctx: ReActContext, repository, db, user_id: str) -> List[A
     async def create_favorite_directory(name: str) -> str:
         """创建收藏夹；如果已存在同名收藏夹会提示（不会重复创建）。"""
         try:
-            reply = execute_tool(db, user_id, "createFavoriteDirectory", {"name": name}) or "创建收藏夹失败。"
+            reply = _create_favorite_directory(db, user_id, name) or "创建收藏夹失败。"
             if "已为你创建" in reply or "已经有一个" in reply:
                 ctx.last_favorite_name = (name or "").strip()
                 ctx.tool_calls += 1
@@ -123,25 +309,15 @@ def build_music_tools(ctx: ReActContext, repository, db, user_id: str) -> List[A
                                     musicIds: Optional[List[int]] = None) -> str:
         """把歌曲加入收藏夹。收藏夹不存在会提示；musicIds/favoriteName 可省略（服务端用上一步的查询结果/收藏夹）。"""
         try:
-            params: Dict[str, Any] = {}
             target_favorite = (favoriteName or "").strip() or (ctx.last_favorite_name or "")
-            if target_favorite:
-                params["favoriteName"] = target_favorite
-            if songName:
-                params["songName"] = songName
-            if authorName:
-                params["authorName"] = authorName
-            if albumName:
-                params["albumName"] = albumName
-            if musicIds:
-                params["musicIds"] = list(musicIds)[:MAX_SONGS]
-            elif not (songName or authorName or albumName) and ctx.last_music_ids:
-                # 用户说「把这些歌加进去」：直接用上一步查询到的歌曲 id
-                params["musicIds"] = ctx.last_music_ids[:MAX_SONGS]
+            # 用户说「把这些歌加进去」：用上一步查询到的歌曲 id（最多 MAX_SONGS 首）
+            ids = list(musicIds)[:MAX_SONGS] if musicIds else None
+            if not ids and not (songName or authorName or albumName) and ctx.last_music_ids:
+                ids = ctx.last_music_ids[:MAX_SONGS]
 
-            reply = execute_tool(db, user_id, "addMusicToFavorite", params) or "添加歌曲失败。"
+            reply = _add_music_to_favorite(db, user_id, target_favorite, songName, authorName, albumName, ids) or "添加歌曲失败。"
             ctx.tool_calls += 1
-            logger.info(f"[agent-react] addMusicToFavorite(params={params}) -> {reply}")
+            logger.info(f"[agent-react] addMusicToFavorite(favorite={target_favorite!r}, song={songName!r}, ids={ids}) -> {reply}")
             return reply
         except Exception as e:
             logger.error(f"[agent-react] addMusicToFavorite 失败: {e}", exc_info=True)
@@ -151,7 +327,7 @@ def build_music_tools(ctx: ReActContext, repository, db, user_id: str) -> List[A
     async def delete_favorite_directory(name: str) -> str:
         """删除收藏夹（连同收藏夹里的歌曲一起删除）。"""
         try:
-            reply = execute_tool(db, user_id, "deleteFavoriteDirectory", {"name": name}) or "删除收藏夹失败。"
+            reply = _delete_favorite_directory(db, user_id, name) or "删除收藏夹失败。"
             if ctx.last_favorite_name == (name or "").strip():
                 ctx.last_favorite_name = None
             ctx.tool_calls += 1
@@ -165,8 +341,7 @@ def build_music_tools(ctx: ReActContext, repository, db, user_id: str) -> List[A
     async def rename_favorite_directory(oldName: str, newName: str) -> str:
         """修改收藏夹名称。"""
         try:
-            reply = execute_tool(db, user_id, "renameFavoriteDirectory",
-                                 {"oldName": oldName, "newName": newName}) or "重命名收藏夹失败。"
+            reply = _rename_favorite_directory(db, user_id, oldName, newName) or "重命名收藏夹失败。"
             if ctx.last_favorite_name == (oldName or "").strip():
                 ctx.last_favorite_name = (newName or "").strip()
             ctx.tool_calls += 1
@@ -182,21 +357,14 @@ def build_music_tools(ctx: ReActContext, repository, db, user_id: str) -> List[A
                                     permission: int = 1) -> str:
         """把歌曲分享到音乐圈（发一条音乐朋友圈）；musicIds 可省略（服务端用上一步查询结果）。"""
         try:
-            params: Dict[str, Any] = {"permission": permission}
-            if songName:
-                params["songName"] = songName
-            if authorName:
-                params["authorName"] = authorName
-            if musicIds:
-                params["musicIds"] = list(musicIds)[:MAX_SONGS]
-            elif not (songName or authorName) and ctx.last_music_ids:
-                params["musicIds"] = ctx.last_music_ids[:MAX_SONGS]
-            if content:
-                params["content"] = content
+            # 用户说「把这首歌分享到音乐圈」：用上一步查询到的歌曲 id（最多 MAX_SONGS 首）
+            ids = list(musicIds)[:MAX_SONGS] if musicIds else None
+            if not ids and not (songName or authorName) and ctx.last_music_ids:
+                ids = ctx.last_music_ids[:MAX_SONGS]
 
-            reply = execute_tool(db, user_id, "shareMusicToCircle", params) or "分享失败。"
+            reply = _share_music_to_circle(db, user_id, songName, authorName, ids, content, permission) or "分享失败。"
             ctx.tool_calls += 1
-            logger.info(f"[agent-react] shareMusicToCircle(params={params}) -> {reply}")
+            logger.info(f"[agent-react] shareMusicToCircle(song={songName!r}, ids={ids}, content={content!r}) -> {reply}")
             return reply
         except Exception as e:
             logger.error(f"[agent-react] shareMusicToCircle 失败: {e}", exc_info=True)
