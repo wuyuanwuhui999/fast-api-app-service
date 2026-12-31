@@ -368,6 +368,10 @@ class AgentService:
                 "pending_vip_order": doc.get("pending_vip_order"),
                 "pending_vip_pay": doc.get("pending_vip_pay"),
                 "last_vip_order": doc.get("last_vip_order"),
+                # 单曲购买：待确认的下单/支付、刚创建的单曲订单（跨轮次确认用）
+                "pending_music_order": doc.get("pending_music_order"),
+                "pending_music_pay": doc.get("pending_music_pay"),
+                "last_music_order": doc.get("last_music_order"),
             }
         except Exception as e:
             logger.warning(f"[AgentService] 读取 ReAct 工具上下文失败: {e}")
@@ -387,6 +391,10 @@ class AgentService:
                     "pending_vip_order": snapshot.get("pending_vip_order"),
                     "pending_vip_pay": snapshot.get("pending_vip_pay"),
                     "last_vip_order": snapshot.get("last_vip_order"),
+                    # 单曲购买：待确认的下单/支付、刚创建的单曲订单（跨轮次确认用）
+                    "pending_music_order": snapshot.get("pending_music_order"),
+                    "pending_music_pay": snapshot.get("pending_music_pay"),
+                    "last_music_order": snapshot.get("last_music_order"),
                     "update_time": datetime.utcnow(),
                 }},
                 upsert=True,

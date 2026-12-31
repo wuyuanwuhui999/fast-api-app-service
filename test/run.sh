@@ -15,6 +15,9 @@
 # ==============================================================================
 set -uo pipefail
 
+# 不继承外部 PYTHONPATH：外部环境（如 Hermes 的 agent 包）会遮蔽仓库里的同名包（agent/music/pay）
+unset PYTHONPATH
+
 cd "$(dirname "$0")/.."
 PY="${PY:-.venv/bin/python}"
 
@@ -81,6 +84,12 @@ run_case verify_vip_package_list.py    4012 BASE_URL=http://127.0.0.1:4012
 run_case verify_user_vip_info.py       4012 BASE_URL=http://127.0.0.1:4012
 run_case verify_vip_order.py           4012 BASE_URL=http://127.0.0.1:4012
 
+# 单曲购买（pay 模块 7 个接口 + 已购后播放权限，music 模块掩码）
+run_case verify_music_purchase.py      4012,4002 PAY_URL=http://127.0.0.1:4012 MUSIC_URL=http://127.0.0.1:4002
+
+# ReAct 单曲购买工具（两步确认；直接调工具不调大模型，无需服务启动）
+run_case verify_agent_music_tool.py    ""
+
 # 播放类别统计（insertMusicRecord 带 categoryId 时异步 upsert 两张类别统计表）
 run_case verify_play_stat_category.py  4002 BASE_URL=http://127.0.0.1:4002
 
@@ -92,6 +101,7 @@ if [[ "$RUN_ALL" == "1" ]]; then
   run_case verify_full_sql.py 4000
   # 会真的调大模型（本地 qwen3.5:9b，一次约 20~40s），所以只在 --all 里跑
   run_case verify_agent_multi_tool.py 4010 AGENT_URL=http://127.0.0.1:4010
+  run_case verify_agent_music_order.py 4010,4012,4002 AGENT_URL=http://127.0.0.1:4010
 else
   printf "SKIP  %-34s 默认跳过，加 --all 才跑\n" "verify_full_sql.py"
   skip=$((skip + 1))

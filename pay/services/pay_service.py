@@ -4,14 +4,17 @@
 """
 import logging
 from datetime import datetime, timedelta
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from fastapi import Depends
 from sqlalchemy.orm import Session
 
 from common.config.common_database import get_db
 from common.utils.result_util import ResultEntity, ResultUtil
+from common.repositories.user_music_purchase_repository import UserMusicPurchaseRepository
 from common.repositories.user_vip_repository import UserVipRepository
+from pay.repositories.music_order_repository import MusicOrderRepository
+from pay.repositories.music_purchase_repository import MusicItemRepository, MusicPurchaseRepository
 from pay.repositories.vip_order_repository import VipOrderRepository
 from pay.repositories.vip_package_repository import VipPackageRepository
 
@@ -26,6 +29,11 @@ class PayService:
         self.vip_repository = UserVipRepository(db)
         self.vip_package_repository = VipPackageRepository(db)
         self.vip_order_repository = VipOrderRepository(db)
+        # 单曲购买（pay 模块）：music_order 订单 + user_music_purchase 权益（永久有效）
+        self.music_order_repository = MusicOrderRepository(db)          # music_order 读写
+        self.music_purchase_repository = MusicPurchaseRepository(db)    # user_music_purchase 写入 / 已购列表
+        self.music_item_repository = MusicItemRepository(db)            # 读 music 表：歌名/歌手/封面/need_vip/price
+        self.music_purchase_read_repository = UserMusicPurchaseRepository(db)  # 读已购权益（common 共享仓储）
 
     async def get_vip_package_list(self) -> ResultEntity:
         """查询会员套餐列表（vip_package，只返回上架 status=1 的，按 sort 升序）。
@@ -187,3 +195,233 @@ class PayService:
                 "last_order_no": None,
             }
         return ResultUtil.success(data=info)
+
+
+    # ==================== 单曲购买（music_order 订单 + user_music_purchase 权益，永久有效） ====================
+
+    @staticmethod
+    def _music_order_payload(order, is_purchased: Optional[bool] = None) -> Dict[str, Any]:
+        """单曲订单的统一返回体（订单快照 + 可选是否已拥有）。"""
+        data = {
+            "order_no": getattr(order, "order_no", None),
+            "pay_status": getattr(order, "pay_status", None),
+            "pay_type": getattr(order, "pay_type", None),
+            "pay_time": getattr(order, "pay_time", None),
+            "price": float(order.price) if getattr(order, "price", None) is not None else None,
+            "music_id": getattr(order, "music_id", None),
+            "song_name": getattr(order, "song_name", None),
+            "author_name": getattr(order, "author_name", None),
+            "cover": getattr(order, "cover", None),
+            "create_time": getattr(order, "create_time", None),
+        }
+        if is_purchased is not None:
+            data["is_purchased"] = is_purchased
+        return data
+
+    async def get_music_sale_info(self, music_id: int) -> ResultEntity:
+        """查询单曲售卖信息（agent 确认话术 / 前端购买弹窗用）：歌名、歌手、封面、是否会员专享、单曲价格、能否购买。
+
+        canBuy = need_vip=1 且 price>0（只有会员专享且设了价的歌才允许单曲购买）。
+        """
+        if not music_id or music_id <= 0:
+            return ResultUtil.fail(msg="歌曲ID不能为空", data=None)
+        music = self.music_item_repository.get_music(int(music_id))
+        if music is None:
+            return ResultUtil.fail(msg="歌曲不存在", data=None)
+        need_vip = 1 if int(music.get("need_vip") or 0) == 1 else 0
+        price = float(music.get("price") or 0)
+        return ResultUtil.success(data={
+            "music_id": music.get("id"),
+            "song_name": music.get("song_name"),
+            "author_name": music.get("author_name"),
+            "cover": music.get("cover"),
+            "need_vip": need_vip,
+            "price": price,
+            "can_buy": need_vip == 1 and price > 0,
+        })
+
+    async def create_music_order(self, user_id: str, music_id: int) -> ResultEntity:
+        """创建单曲订单（待支付）。规则：
+        - 只有会员专享（need_vip=1）且设了价（music.price>0）的歌可以买；
+        - 有效会员不能下单（提示「您已是会员，可直接播放完整版，无需购买」）；
+        - 已购（user_music_purchase 有记录）不能再买（提示「您已购买过该单曲，无需重复购买」）；
+        - 同一用户同一首歌已有待支付订单时拦截（提示「您有未支付订单（订单号）...」）；
+        - 价格/歌名/歌手/封面全部来自 DB（music 表），下单时做快照；
+        - 本接口只下单，不改权益；支付走 payMusicOrder。
+        """
+        if not user_id:
+            return ResultUtil.fail(msg="用户ID不能为空", data=None)
+        if not music_id or int(music_id) <= 0:
+            return ResultUtil.fail(msg="歌曲ID不能为空", data=None)
+        music_id = int(music_id)
+
+        music = self.music_item_repository.get_music(music_id)
+        if music is None:
+            return ResultUtil.fail(msg="歌曲不存在", data=None)
+        need_vip = 1 if int(music.get("need_vip") or 0) == 1 else 0
+        price = music.get("price")
+        if need_vip != 1:
+            return ResultUtil.fail(msg="该歌曲为免费歌曲，无需购买", data=None)
+        try:
+            if float(price or 0) <= 0:
+                return ResultUtil.fail(msg="该歌曲暂不支持单曲购买", data=None)
+        except (TypeError, ValueError):
+            return ResultUtil.fail(msg="该歌曲暂不支持单曲购买", data=None)
+
+        try:
+            is_vip = self.vip_repository.is_vip(user_id)
+        except Exception as e:
+            logger.warning(f"会员状态查询失败，按非会员处理: {str(e)}")
+            is_vip = False
+        if is_vip:
+            return ResultUtil.fail(msg="您已是会员，可直接播放完整版，无需购买", data=None)
+
+        if self.music_purchase_read_repository.is_purchased(user_id, music_id):
+            return ResultUtil.fail(msg="您已购买过该单曲，无需重复购买", data=None)
+
+        pending = self.music_order_repository.get_pending_order(user_id, music_id)
+        if pending is not None:
+            return ResultUtil.fail(msg=f"您有未支付订单（{pending.order_no}），请先支付或取消后再下单", data=None)
+
+        try:
+            order = self.music_order_repository.create_order(
+                user_id=user_id, music_id=music_id, song_name=music.get("song_name") or "",
+                author_name=music.get("author_name"), cover=music.get("cover"), price=music.get("price"),
+            )
+            return ResultUtil.success(data=self._music_order_payload(order, is_purchased=False))
+        except Exception as e:
+            logger.error(f"创建单曲订单失败: {str(e)}", exc_info=True)
+            self.music_order_repository.rollback()
+            return ResultUtil.fail(msg=f"创建单曲订单失败: {str(e)}", data=None)
+
+    async def pay_music_order(self, user_id: str, order_no: str) -> ResultEntity:
+        """支付单曲订单（mock 直接成功）并写入已购权益（永久有效）。
+
+        - 订单已支付：幂等返回（msg="订单已支付，无需重复支付"）
+        - 事务内：FOR UPDATE 锁订单行 → 待支付→已支付（受影响行数=1 才继续）→ INSERT IGNORE 写 user_music_purchase → commit
+        - 不支持退款
+        """
+        if not user_id:
+            return ResultUtil.fail(msg="用户ID不能为空", data=None)
+        if not order_no or not order_no.strip():
+            return ResultUtil.fail(msg="订单号不能为空", data=None)
+        order_no = order_no.strip()
+
+        order = self.music_order_repository.get_order(order_no)
+        if order is None or getattr(order, "user_id", None) != user_id:
+            return ResultUtil.fail(msg="订单不存在", data=None)
+        if int(getattr(order, "pay_status", 0) or 0) == 1:
+            return ResultUtil.success(data=self._music_order_payload(order, is_purchased=True),
+                                      msg="订单已支付，无需重复支付")
+        if int(getattr(order, "pay_status", 0) or 0) != 0:
+            return ResultUtil.fail(msg="订单状态不可支付", data=None)
+
+        try:
+            now = datetime.now()
+            locked = self.music_order_repository.lock_order(order_no)
+            if locked is None or getattr(locked, "user_id", None) != user_id:
+                self.music_order_repository.rollback()
+                return ResultUtil.fail(msg="订单不存在", data=None)
+            affected = self.music_order_repository.mark_paid(
+                order_no, "mock", "MOCK" + now.strftime("%Y%m%d%H%M%S%f")[:-3]
+            )
+            if affected != 1:
+                self.music_order_repository.rollback()
+                fresh = self.music_order_repository.get_order(order_no)
+                return ResultUtil.success(data=self._music_order_payload(fresh or order, is_purchased=True),
+                                          msg="订单已支付，无需重复支付")
+
+            # 写入已购权益（INSERT IGNORE：唯一键 (user_id, music_id) 兜底，重复支付不会多写）
+            self.music_purchase_repository.insert_purchase(
+                user_id=user_id, music_id=locked.music_id, order_no=order_no, price=locked.price
+            )
+            self.music_order_repository.commit()
+
+            fresh = self.music_order_repository.get_order(order_no)
+            return ResultUtil.success(data=self._music_order_payload(fresh or order, is_purchased=True),
+                                      msg="支付成功，单曲已购买（永久有效）")
+        except Exception as e:
+            logger.error(f"支付单曲订单失败: {str(e)}", exc_info=True)
+            self.music_order_repository.rollback()
+            return ResultUtil.fail(msg=f"支付单曲订单失败: {str(e)}", data=None)
+
+    async def cancel_music_order(self, user_id: str, order_no: str) -> ResultEntity:
+        """取消待支付的单曲订单（只有待支付能取消；已支付不能取消，已取消幂等返回）"""
+        if not user_id:
+            return ResultUtil.fail(msg="用户ID不能为空", data=None)
+        if not order_no or not order_no.strip():
+            return ResultUtil.fail(msg="订单号不能为空", data=None)
+        order_no = order_no.strip()
+
+        order = self.music_order_repository.get_order(order_no)
+        if order is None or getattr(order, "user_id", None) != user_id:
+            return ResultUtil.fail(msg="订单不存在", data=None)
+        status = int(getattr(order, "pay_status", 0) or 0)
+        if status == 1:
+            return ResultUtil.fail(msg="订单已支付，无法取消", data=None)
+        if status == 2:
+            return ResultUtil.success(data=self._music_order_payload(order, is_purchased=False), msg="订单已取消")
+        if status != 0:
+            return ResultUtil.fail(msg="订单状态不可取消", data=None)
+
+        try:
+            self.music_order_repository.cancel_order(order_no, user_id)
+            self.music_order_repository.commit()
+            fresh = self.music_order_repository.get_order(order_no)
+            return ResultUtil.success(data=self._music_order_payload(fresh or order, is_purchased=False),
+                                      msg="订单已取消")
+        except Exception as e:
+            logger.error(f"取消单曲订单失败: {str(e)}", exc_info=True)
+            self.music_order_repository.rollback()
+            return ResultUtil.fail(msg=f"取消单曲订单失败: {str(e)}", data=None)
+
+    async def get_music_order_list(self, user_id: str, page_num: int = 1, page_size: int = 20,
+                                   pay_status: Optional[int] = None) -> ResultEntity:
+        """我的单曲订单列表（含待支付 / 已支付 / 已取消），按下单时间倒序分页；payStatus 可选过滤。"""
+        if not user_id:
+            return ResultUtil.fail(msg="用户ID不能为空", data=None)
+        page_num = page_num if page_num and page_num >= 1 else 1
+        page_size = page_size if page_size and page_size >= 1 else 20
+        if page_size > 500:
+            page_size = 500
+        status = None
+        if pay_status is not None and str(pay_status).strip() != "":
+            try:
+                status = int(pay_status)
+            except (TypeError, ValueError):
+                return ResultUtil.fail(msg="支付状态参数不合法", data=None)
+        offset = (page_num - 1) * page_size
+        total = self.music_order_repository.count_orders(user_id, status)
+        orders = self.music_order_repository.list_orders(user_id, status, offset, page_size)
+        purchased_ids = self.music_purchase_read_repository.get_purchased_music_ids(
+            user_id, [o.music_id for o in orders]
+        )
+        data = [self._music_order_payload(o, is_purchased=(int(o.music_id) in purchased_ids)) for o in orders]
+        return ResultUtil.success(data=data, total=total)
+
+    async def get_music_purchase_list(self, user_id: str, page_num: int = 1, page_size: int = 20) -> ResultEntity:
+        """我已购的单曲列表（按购买时间倒序分页，永久有效）。返回：musicId / songName / authorName / cover / price / orderNo / payTime"""
+        if not user_id:
+            return ResultUtil.fail(msg="用户ID不能为空", data=None)
+        page_num = page_num if page_num and page_num >= 1 else 1
+        page_size = page_size if page_size and page_size >= 1 else 20
+        if page_size > 500:
+            page_size = 500
+        offset = (page_num - 1) * page_size
+        total = self.music_purchase_repository.count_purchases(user_id)
+        rows = self.music_purchase_repository.list_purchases(user_id, offset, page_size)
+        return ResultUtil.success(data=rows, total=total)
+
+    async def is_music_purchased(self, user_id: str, music_id: int) -> ResultEntity:
+        """单曲是否已购买（详情页/播放页判断用）：{musicId, isPurchased, orderNo, payTime}"""
+        if not user_id:
+            return ResultUtil.fail(msg="用户ID不能为空", data=None)
+        if not music_id or int(music_id) <= 0:
+            return ResultUtil.fail(msg="歌曲ID不能为空", data=None)
+        info = self.music_purchase_read_repository.get_purchase_info(user_id, int(music_id))
+        return ResultUtil.success(data={
+            "music_id": int(music_id),
+            "is_purchased": info.get("is_purchased"),
+            "order_no": info.get("order_no"),
+            "pay_time": info.get("pay_time"),
+        })

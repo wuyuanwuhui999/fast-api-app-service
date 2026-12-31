@@ -19,7 +19,8 @@ from music.schemas.music_query_schema import MusicQuerySchema
 from music.schemas.music_record_schema import InsertMusicRecordSchema
 from music.schemas.music_schema import MusicQueryParams
 from common.repositories.user_vip_repository import UserVipRepository
-from music.utils.vip_mask import mask_music_list, mask_music_dict, has_any_vip_song
+from music.utils.vip_mask import mask_music_list, mask_music_dict, has_any_vip_song, collect_vip_music_ids
+from common.repositories.user_music_purchase_repository import UserMusicPurchaseRepository
 
 
 class MusicService:
@@ -42,6 +43,8 @@ class MusicService:
         self.model_config_repository = ModelConfigRepository(db)
         # 会员状态读取（user_vip 表，common 里的共享仓储；会员下单/支付已独立为 pay 模块）
         self.vip_repository = UserVipRepository(db)
+        # 已购单曲读取（user_music_purchase 表，common 里的共享仓储；单曲下单/支付在 pay 模块）
+        self.music_purchase_repository = UserMusicPurchaseRepository(db)
 
     # ---------- 播放地址下发规则 ----------
     @staticmethod
@@ -61,8 +64,8 @@ class MusicService:
     async def get_music_detail(self, music_id: int, user_id: str) -> ResultEntity:
         """按歌曲 id 查询歌曲详情（播放地址规则见 vip_mask）。
 
-        - 会员 / 免费歌 -> local_play_url 是完整本地播放地址
-        - 非会员 + 会员歌 -> local_play_url 置 null（前端用 local_preview_url 播试听并弹购买提示），is_preview=True
+        - 会员 / 已购该单曲 / 免费歌 -> local_play_url 是完整本地播放地址
+        - 非会员且未购买 + 会员歌 -> local_play_url 置 null（前端用 local_preview_url 播试听并弹购买提示），is_preview=True
         - play_url（第三方远程地址）不下发
         """
         detail = self.music_repository.get_music_detail(music_id, user_id)
@@ -78,18 +81,38 @@ class MusicService:
             try:
                 is_vip = self.vip_repository.is_vip(user_id)
             except Exception as e:
-                logger.warning(f"会员状态查询失败，按非会员屏蔽播放地址: {str(e)}")
+                logger.warning(f"会员状态查询失败，按非会员处理: {str(e)}")
                 is_vip = False
+            purchased = False
             if not is_vip:
+                # 已购买该单曲（永久有效）也可以播完整版
+                try:
+                    purchased = self.music_purchase_repository.is_purchased(user_id, music_id)
+                except Exception as e:
+                    logger.warning(f"已购单曲查询失败，按未购买处理: {str(e)}")
+                    purchased = False
+            if not is_vip and not purchased:
                 mask_music_dict(detail, False)
         return ResultUtil.success(data=detail)
 
-    # ---------- 会员播放地址屏蔽 ----------
-    def _mask_vip(self, music_list: Any, user_id: Optional[str]) -> Any:
-        """非会员：会员专享歌曲的 local_play_url 置 null（试听地址在 local_preview_url）。
+    # ---------- 播放权限（会员 + 已购单曲）屏蔽播放地址 ----------
+    def _purchased_music_ids(self, user_id: Optional[str], music_list: Any) -> set:
+        """列表里 need_vip=1 的歌批量查已购（一次 SQL）；查询失败按未购买处理（不泄露完整地址）。"""
+        try:
+            ids = collect_vip_music_ids(music_list if isinstance(music_list, list) else [music_list])
+            if not ids:
+                return set()
+            return self.music_purchase_repository.get_purchased_music_ids(user_id, ids)
+        except Exception as e:
+            logger.warning(f"已购单曲查询失败，按未购买处理: {str(e)}")
+            return set()
 
-        - 列表里没有 need_vip=1 的歌时直接返回，不查会员表（绝大多数请求零额外开销）
-        - 会员用户直接返回
+    def _mask_vip(self, music_list: Any, user_id: Optional[str]) -> Any:
+        """按「会员 + 已购单曲」屏蔽会员专享歌曲的 local_play_url（试听地址在 local_preview_url）。
+
+        - 列表里没有 need_vip=1 的歌时直接返回，不查会员表/已购表（绝大多数请求零额外开销）
+        - 有效会员直接返回
+        - 非会员：批量查一次已购，已购买的歌曲不屏蔽（单曲购买永久有效）
         - 规则见 music/utils/vip_mask.py
         """
         if not music_list:
@@ -103,7 +126,8 @@ class MusicService:
             is_vip = False
         if is_vip:
             return music_list
-        return mask_music_list(music_list, False)
+        purchased = self._purchased_music_ids(user_id, music_list)
+        return mask_music_list(music_list, False, purchased)
 
     async def get_keyword_music(
             self,

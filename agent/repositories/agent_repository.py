@@ -196,13 +196,16 @@ class AgentRepository:
         if not rows:
             return rows
 
-        # 非会员：会员专享歌曲不下发完整播放地址（local_play_url 置 None，试听地址在 local_preview_url）
+        # 非会员且未购买：会员专享歌曲不下发完整播放地址（local_play_url 置 None，试听地址在 local_preview_url）
         try:
+            from common.repositories.user_music_purchase_repository import UserMusicPurchaseRepository
             from common.repositories.user_vip_repository import UserVipRepository
-            from music.utils.vip_mask import mask_music_list
-            if any(int(r.get("need_vip") or 0) == 1 for r in rows) \
-                    and not UserVipRepository(self.db).is_vip(user_id):
-                mask_music_list(rows, False)
+            from music.utils.vip_mask import collect_vip_music_ids, mask_music_list
+            vip_ids = collect_vip_music_ids(rows)
+            if vip_ids and not UserVipRepository(self.db).is_vip(user_id):
+                # 已购买的会员专享歌（永久有效）也不屏蔽
+                purchased = UserMusicPurchaseRepository(self.db).get_purchased_music_ids(user_id, vip_ids)
+                mask_music_list(rows, False, purchased)
         except Exception as e:
             logger.warning(f"agent 结果 VIP 屏蔽失败，按非会员处理: {str(e)}")
             for r in rows:

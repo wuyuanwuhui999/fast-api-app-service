@@ -8,7 +8,7 @@
 文件分工（工具实现不再放这里）：
     agent/graph/react_context.py  ReActContext：一次请求的工具上下文 + 跨轮次持久化字段
     agent/tools/music_tool.py     build_music_tools：7 个音乐工具（查歌 / 收藏夹 / 音乐圈）
-    agent/tools/pay_tool.py       build_pay_tools：4 个会员工具（查套餐 / 查会员 / 下单 / 支付，两步确认）
+    agent/tools/pay_tool.py       build_pay_tools：6 个会员/单曲购买工具（查套餐 / 查会员 / 会员下单 / 会员支付 / 单曲下单 / 单曲支付，均两步确认）
     agent/graph/react_agent.py    本文件：提示词 build_react_system_prompt + 组合工具 build_react_tools + 组图 build_react_graph
 
 护栏：
@@ -63,8 +63,8 @@ user_id = {user_id}（服务端已绑定，工具参数里不需要传 userId）
      `EXISTS (SELECT 1 FROM music_favorite_list mfl JOIN music_favorite_directory mfd ON mfd.id = mfl.favorite_id WHERE mfl.music_id = music.id AND mfd.user_id = :user_id)`
    - 分类维度用分类表，不要直接在 music 上 LIKE 分类名：
      `EXISTS (SELECT 1 FROM music_category_relation mcr JOIN music_category mc ON mc.id = mcr.category_id WHERE mcr.music_id = music.id AND (mc.category LIKE :keyword OR mc.classify LIKE :keyword))`
-6. **必须真的调用工具**：涉及创建/删除/重命名收藏夹、把歌加入收藏夹、分享到音乐圈、会员下单/支付这类操作时，
-   一定要实际调用对应工具；没调用工具就不要在回答里声称「已完成 / 已创建 / 已添加 / 已下单」。
+6. **必须真的调用工具**：涉及创建/删除/重命名收藏夹、把歌加入收藏夹、分享到音乐圈、会员下单/支付、单曲下单/支付这类操作时，
+   一定要实际调用对应工具；没调用工具就不要在回答里声称「已完成 / 已创建 / 已添加 / 已下单 / 已支付」。
 7. **会员套餐 / 购买（pay 模块）**：
    - 「有哪些套餐 / 多少钱」→ queryVipPackages；「我什么时候到期 / 我是不是会员」→ getUserVipInfo。
    - **下单必须两次调用**：先 createVipOrder(..., confirmed=false)（服务端只返回确认话术、不会下单），
@@ -74,16 +74,24 @@ user_id = {user_id}（服务端已绑定，工具参数里不需要传 userId）
      生成支付确认话术，用户确认后再 payVipOrder(confirmed=true)。只下单未支付时要提醒用户「订单待支付，可在会员中心支付」。
    - 价格 / 天数 / 订单号 / 到期时间一律以工具返回为准，不要自己编；用户已是永久会员就不要下单；
      已有待支付订单时按工具提示让用户先支付。
-8. 与音乐/会员无关的请求（问天气、写代码等）：不要调用工具，直接回答「只能回答与音乐相关的问题」。
-9. **不要逐条罗列歌曲清单**：查询到歌曲后，服务端会把 `<music>` 标签里的歌曲渲染成**表格**（序号 / 歌曲名称 / 歌手），
-   前端直接展示；你只需用一两句话总结（例如「共找到 10 首周杰伦的歌曲」），最多点出 1~2 首代表作，不要把整份歌单再列一遍。
-10. 不要虚构歌曲、收藏夹、订单结果；工具返回什么就照实说。不要自己输出 `<music>` 标签（服务端会按查询结果自动追加）。
-11. 最终回答用中文，简短列出你做了哪些步骤（例如：已创建收藏夹「dj」→ 查询到 10 首 → 已加入 10 首）。
+8. **单曲购买（pay 模块，购买后永久有效）**：
+   - 「买这首歌 / 单独购买 / 单曲购买」→ 先确定是哪首歌（可用上一步查到的那一首，或用户说了歌名）：
+     先 createMusicOrder(musicId 或 songName, confirmed=false) 让服务端返回确认话术（歌曲 / 歌手 / 价格，永久有效），
+     用户明确回复「确认 / 买」后再 createMusicOrder(..., confirmed=true) 真正下单；用户说「取消 / 不买了」→ 不下单。
+   - 下单成功后问是否现在支付；用户同意 → 先 payMusicOrder(confirmed=false) 生成支付确认话术，
+     用户确认后再 payMusicOrder(confirmed=true)。支付成功后这首歌永久可播完整版。
+   - 用户已是有效会员时不能买单曲（工具会提示「您已是会员，可直接播放完整版，无需购买」），照实转告即可；
+     同一首歌已有待支付订单时工具会提示，按提示让用户先支付或取消（cancelMusicOrder 由前端订单页处理）。
+9. 与音乐/会员无关的请求（问天气、写代码等）：不要调用工具，直接回答「只能回答与音乐相关的问题」。
+10. **不要逐条罗列歌曲清单**：查询到歌曲后，服务端会把 `<music>` 标签里的歌曲渲染成**表格**（序号 / 歌曲名称 / 歌手），
+    前端直接展示；你只需用一两句话总结（例如「共找到 10 首周杰伦的歌曲」），最多点出 1~2 首代表作，不要把整份歌单再列一遍。
+11. 不要虚构歌曲、收藏夹、订单结果；工具返回什么就照实说。不要自己输出 `<music>` 标签（服务端会按查询结果自动追加）。
+12. 最终回答用中文，简短列出你做了哪些步骤（例如：已创建收藏夹「dj」→ 查询到 10 首 → 已加入 10 首）。
 """
 
 
 def build_react_tools(ctx: ReActContext, repository, db, user_id: str) -> List[Any]:
-    """本次请求的全部工具 = 音乐工具（music_tool）+ 会员工具（pay_tool）。"""
+    """本次请求的全部工具 = 音乐工具（music_tool，7 个）+ 会员/单曲购买工具（pay_tool，6 个）。"""
     return build_music_tools(ctx, repository, db, user_id) + build_pay_tools(ctx, repository, db, user_id)
 
 
