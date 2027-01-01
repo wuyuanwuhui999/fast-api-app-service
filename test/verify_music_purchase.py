@@ -95,16 +95,30 @@ def main():
         res = call("POST", PAY_URL, "/service/pay/createMusicOrder", {"musicId": 999999999})
         ck("歌曲不存在被拦", res.get("status") == "FAIL" and "歌曲不存在" in (res.get("msg") or ""), res.get("msg"))
 
-        print("3) 创建订单 / 订单列表 / 待支付重复下单拦截")
+        print("3) 待支付订单查询 / 创建订单 / 订单列表 / 待支付重复下单拦截")
+        res = call("GET", PAY_URL, "/service/pay/getPendingMusicOrder", {"musicId": paid_a})
+        d = res.get("data") or {}
+        ck("下单前 getPendingMusicOrder：hasPendingOrder=false 且订单字段为 null",
+           res.get("status") == "SUCCESS" and d.get("hasPendingOrder") is False and d.get("orderNo") is None
+           and d.get("musicId") == paid_a and d.get("isPurchased") is False, d)
         res = call("POST", PAY_URL, "/service/pay/createMusicOrder", {"musicId": paid_a})
         d = res.get("data") or {}
         order_a = d.get("orderNo")
         ck("非会员下单成功：待支付 + 金额快照 3.0 + 订单号 MO 开头",
            res.get("status") == "SUCCESS" and d.get("payStatus") == 0 and abs(float(d.get("price") or 0) - 3.0) < 0.001
            and str(order_a or "").startswith("MO") and d.get("isPurchased") is False, d)
+        res = call("GET", PAY_URL, "/service/pay/getPendingMusicOrder", {"musicId": paid_a})
+        d = res.get("data") or {}
+        ck("下单后 getPendingMusicOrder：hasPendingOrder=true + 订单号/金额/待支付",
+           res.get("status") == "SUCCESS" and d.get("hasPendingOrder") is True and d.get("orderNo") == order_a
+           and d.get("payStatus") == 0 and abs(float(d.get("price") or 0) - 3.0) < 0.001
+           and d.get("musicId") == paid_a and d.get("songName") and d.get("createTime"), d)
         res = call("POST", PAY_URL, "/service/pay/createMusicOrder", {"musicId": paid_a})
         ck("同歌已有待支付订单被拦（提示您有未支付订单）",
            res.get("status") == "FAIL" and "您有未支付订单" in (res.get("msg") or ""), res.get("msg"))
+        d = res.get("data") or {}
+        ck("拦截时 data 里带这笔待支付订单（hasPendingOrder=true / orderNo 一致）",
+           d.get("hasPendingOrder") is True and d.get("orderNo") == order_a, d)
         res = call("GET", PAY_URL, "/service/pay/getMusicOrderList", {"pageNum": 1, "pageSize": 10, "payStatus": 0})
         orders = res.get("data") or []
         ck("订单列表：待支付过滤能查到这笔订单",
@@ -139,6 +153,10 @@ def main():
            res.get("status") == "SUCCESS" and (res.get("data") or {}).get("payStatus") == 1
            and "已支付" in (res.get("msg") or ""), res.get("msg"))
         ck("user_music_purchase 只有 1 条权益", sql(f"select count(*) from user_music_purchase where user_id='{UID}' and music_id={paid_a}") == "1")
+        res = call("GET", PAY_URL, "/service/pay/getPendingMusicOrder", {"musicId": paid_a})
+        d = res.get("data") or {}
+        ck("支付后 getPendingMusicOrder：没有待支付订单（hasPendingOrder=false）",
+           res.get("status") == "SUCCESS" and d.get("hasPendingOrder") is False and d.get("orderNo") is None, d)
 
         print("6) 已购：isMusicPurchased / getMusicPurchaseList / 已购后能拿完整播放地址 / 不能重复购买")
         res = call("GET", PAY_URL, "/service/pay/isMusicPurchased", {"musicId": paid_a})
@@ -175,6 +193,9 @@ def main():
         ck("已取消订单不能支付", res.get("status") == "FAIL" and "不可支付" in (res.get("msg") or ""), res.get("msg"))
         res = call("POST", PAY_URL, "/service/pay/cancelMusicOrder", {"orderNo": "MO_NOT_EXIST"})
         ck("不存在的订单取消被拦（订单不存在）", res.get("status") == "FAIL" and "订单不存在" in (res.get("msg") or ""), res.get("msg"))
+        res = call("GET", PAY_URL, "/service/pay/getPendingMusicOrder", {"musicId": paid_b})
+        ck("取消后 getPendingMusicOrder：hasPendingOrder=false",
+           res.get("status") == "SUCCESS" and (res.get("data") or {}).get("hasPendingOrder") is False, res.get("data"))
         res = call("POST", PAY_URL, "/service/pay/createMusicOrder", {"musicId": paid_b})
         order_b2 = (res.get("data") or {}).get("orderNo")
         ck("取消后可以重新下单", res.get("status") == "SUCCESS" and bool(order_b2) and order_b2 != order_b, res.get("msg"))

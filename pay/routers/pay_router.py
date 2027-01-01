@@ -240,3 +240,19 @@ async def is_music_purchased(
         ResultEntity: {musicId, isPurchased, orderNo, payTime}
     """
     return await pay_service.is_music_purchased(user_id=current_user_id, music_id=musicId)
+
+@router.get("/getPendingMusicOrder", response_model=ResultEntity)
+async def get_pending_music_order(
+    musicId: int = Query(..., description="歌曲ID"),
+    current_user_id: str = Depends(get_user_id_from_header),
+    pay_service: PayService = Depends()
+) -> ResultEntity:
+    """
+    查询当前用户某首歌曲的待支付单曲订单（下单前判断 / 引导继续支付用）
+
+    - 同一用户同一首歌只允许有一笔待支付订单（payStatus=0）；有待支付订单时 createMusicOrder 会被拦截
+      （status=FAIL, msg="您有未支付订单（订单号），请先支付或取消后再下单"，且 data 里带这笔待支付订单）
+    - 返回：hasPendingOrder / orderNo / payStatus / payType / payTime / price / musicId / songName /
+      authorName / cover / createTime / isPurchased（没有待支付订单时 hasPendingOrder=false，其余为 null）
+    """
+    return await pay_service.get_pending_music_order(user_id=current_user_id, music_id=musicId)

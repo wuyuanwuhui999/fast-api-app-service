@@ -240,6 +240,51 @@ class PayService:
             "can_buy": need_vip == 1 and price > 0,
         })
 
+    @classmethod
+    def _pending_music_order_payload(cls, pending, music_id: int) -> Dict[str, Any]:
+        """待支付单曲订单返回体（getPendingMusicOrder 的 data；createMusicOrder 被待支付订单拦截时也用它）。"""
+        if pending is None:
+            return {
+                "has_pending_order": False,
+                "order_no": None,
+                "pay_status": None,
+                "pay_type": None,
+                "pay_time": None,
+                "price": None,
+                "music_id": music_id,
+                "song_name": None,
+                "author_name": None,
+                "cover": None,
+                "create_time": None,
+                "is_purchased": False,
+            }
+        data = cls._music_order_payload(pending, is_purchased=False)
+        data["has_pending_order"] = True
+        return data
+
+    async def get_pending_music_order(self, user_id: str, music_id: int) -> ResultEntity:
+        """查询当前用户某首歌曲的待支付订单（下单前判断 / 引导继续支付用）。
+
+        规则：同一用户同一首歌只允许有一笔待支付订单（music_order.pay_status=0）；
+        有待支付订单时 createMusicOrder 会拦截（msg「您有未支付订单（订单号）…」），
+        所以前端可以先调本接口：hasPendingOrder=true → 引导去支付（payMusicOrder）或取消（cancelMusicOrder）。
+
+        返回字段（没有待支付订单时 hasPendingOrder=false，其余订单字段为 null）：
+          has_pending_order / order_no / pay_status / pay_type / pay_time / price /
+          music_id / song_name / author_name / cover / create_time / is_purchased
+        """
+        if not user_id:
+            return ResultUtil.fail(msg="用户ID不能为空", data=None)
+        if not music_id or int(music_id) <= 0:
+            return ResultUtil.fail(msg="歌曲ID不能为空", data=None)
+        music_id = int(music_id)
+        try:
+            pending = self.music_order_repository.get_pending_order(user_id, music_id)
+        except Exception as e:
+            logger.error(f"查询待支付单曲订单失败: {str(e)}", exc_info=True)
+            return ResultUtil.fail(msg=f"查询待支付单曲订单失败: {str(e)}", data=None)
+        return ResultUtil.success(data=self._pending_music_order_payload(pending, music_id))
+
     async def create_music_order(self, user_id: str, music_id: int) -> ResultEntity:
         """创建单曲订单（待支付）。规则：
         - 只有会员专享（need_vip=1）且设了价（music.price>0）的歌可以买；
@@ -281,7 +326,11 @@ class PayService:
 
         pending = self.music_order_repository.get_pending_order(user_id, music_id)
         if pending is not None:
-            return ResultUtil.fail(msg=f"您有未支付订单（{pending.order_no}），请先支付或取消后再下单", data=None)
+            # 有待支付订单就不能再下单：返回待支付订单信息（orderNo 等），前端可直接引导去支付 / 取消
+            return ResultUtil.fail(
+                msg=f"您有未支付订单（{pending.order_no}），请先支付或取消后再下单",
+                data=self._pending_music_order_payload(pending, music_id),
+            )
 
         try:
             order = self.music_order_repository.create_order(
