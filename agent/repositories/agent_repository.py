@@ -29,7 +29,7 @@ class AgentRepository:
             
             db_chat = ChatHistory(
                 user_id=chat_data.user_id,
-                tenant_id=chat_data.tenant_id or "music",
+                tenant_id="music",  # 固定租户ID为 music（接口不再接收 tenantId）
                 model_id=chat_data.model_id,
                 files=chat_data.files,
                 chat_id=chat_data.chat_id,

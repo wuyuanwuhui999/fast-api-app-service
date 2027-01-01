@@ -142,9 +142,8 @@ class AgentService:
         """
         logger.info(f"[AgentService] ========== 开始处理聊天请求 ==========")
         logger.info(
-            f"[AgentService] WS请求参数: user_id={user_id}, chatId={chat_params.chatId}, "
-            f"modelId={chat_params.modelId}, "
-            f"tenant_id={chat_params.tenant_id}, showThink={chat_params.showThink}"
+            f"[AgentService] 流式请求参数: user_id={user_id}, chatId={chat_params.chatId}, "
+            f"modelId={chat_params.modelId}（流式固定禁用思考，tenant_id 固定 music）"
         )
         logger.info(f"[AgentService] 用户prompt(全文)={chat_params.prompt}")
 
@@ -263,7 +262,7 @@ class AgentService:
             build_react_tools,
         )
 
-        chat_model = await self._create_chat_model(model_config, chat_params.showThink)
+        chat_model = await self._create_chat_model(model_config)
         if chat_model is None:
             return
 
@@ -280,7 +279,7 @@ class AgentService:
         tools = build_react_tools(ctx, self.agent_repository, self.db, user_id)
         graph = build_react_graph(
             chat_model, tools, build_react_system_prompt(user_id),
-            model_config=model_config, show_think=chat_params.showThink,
+            model_config=model_config,
         )
 
         messages = build_history_messages(history)
@@ -444,10 +443,13 @@ class AgentService:
             logger.error(f"[AgentService] 生成 <music> 标签失败: {str(e)}")
             return ""
 
-    async def _create_chat_model(self, model_config: ChatModelSchema, show_think: bool) -> Any:
-        """根据模型配置创建对应的聊天模型实例（委托 common/services/llm_service.py）"""
+    async def _create_chat_model(self, model_config: ChatModelSchema) -> Any:
+        """根据模型配置创建对应的聊天模型实例（委托 common/services/llm_service.py）。
+
+        流式对话接口固定禁用思考模式：`show_think=False`（不再由前端 showThink 参数控制）。
+        """
         from common.services.llm_service import create_chat_model
-        model = create_chat_model(model_config, show_think=show_think)
+        model = create_chat_model(model_config, show_think=False)
         if model is not None:
             log_model_instance(model, stage="_create_chat_model")
         return model

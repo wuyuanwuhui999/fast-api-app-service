@@ -24,14 +24,14 @@ def get_user_id_from_header(x_user_id: str = Header(None, alias="X-User-Id")):
 
 @router.post("/chat")
 async def chat(
-        chat_params: AgentParamsEntity = Body(..., description="聊天参数（prompt / chatId / modelId / showThink / tenant_id）"),
+        chat_params: AgentParamsEntity = Body(..., description="聊天参数（prompt / chatId / modelId）；已移除 showThink / tenantId（流式固定禁用思考、租户固定 music）"),
         current_user_id: str = Depends(get_user_id_from_header),
         agent_service: AgentService = Depends()
 ):
     """
     Agent 对话（HTTP 流式，唯一对话入口；WebSocket 接口已移除）
 
-    入参：prompt / chatId / modelId / showThink / tenant_id；
+    入参：prompt / chatId / modelId（不再接收 showThink / tenantId：流式对话固定禁用思考模式，tenant_id 固定写死为 music）；
     用户身份由网关解析 token 后通过 X-User-Id 透传。
     响应为 text/plain 流式文本（先流式返回工具调用进度，再返回最终回答），最后带 [completed] 结束标记。
     """

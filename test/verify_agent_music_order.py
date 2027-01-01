@@ -41,7 +41,7 @@ def sql(statement):
 def chat(prompt, chat_id=CHAT_ID):
     r = requests.post(f"{BASE}/service/agent/chat",
                       json={"prompt": prompt, "chatId": chat_id, "modelId": MODEL_ID,
-                            "showThink": False, "type": "music", "language": "zh"},
+                            "type": "music", "language": "zh"},
                       headers={"X-User-Id": USER_ID}, timeout=300, stream=True)
     return "".join(chunk for chunk in r.iter_content(chunk_size=None, decode_unicode=True)) if r.ok else r.text
 

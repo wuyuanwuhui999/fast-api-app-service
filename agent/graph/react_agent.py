@@ -96,7 +96,7 @@ def build_react_tools(ctx: ReActContext, repository, db, user_id: str) -> List[A
 
 
 def build_react_graph(chat_model, tools: List[Any], system_prompt: str,
-                      model_config: Any = None, show_think: Optional[bool] = None):
+                      model_config: Any = None):
     """组图：agent(绑工具) → tools(ToolNode) → agent … 直到模型不再调用工具或达到步数上限。
 
     - chat_model.bind_tools(tools)：把工具 schema 交给模型（原生 tool calling）
@@ -128,7 +128,7 @@ def build_react_graph(chat_model, tools: List[Any], system_prompt: str,
             stage="react_agent.agent_node",
             request_params={"step": step + 1, "tools_bound": bound, "tools": tool_names},
             model_config=model_config,
-            show_think=show_think,
+            show_think=False,  # 流式对话固定禁用思考模式
             messages=messages,
         )
         started = time.perf_counter()
