@@ -146,7 +146,7 @@ class MusicRepository:
                         JOIN music t2 ON t1.music_id = t2.id
                         LEFT JOIN music_play_stat ps ON ps.music_id = t2.id
                         WHERE t1.category_id = :category_id AND t2.local_play_url IS NOT NULL
-                        ORDER BY IFNULL(ps.play_count, 0) DESC, t2.create_time ASC
+                        ORDER BY IFNULL(ps.play_count, 0) DESC, t2.create_time DESC
                         LIMIT :offset, :page_size
                     ) t3
                     LEFT JOIN (
