@@ -64,9 +64,17 @@ class MusicService:
     async def get_music_detail(self, music_id: int, user_id: str) -> ResultEntity:
         """按歌曲 id 查询歌曲详情（播放地址规则见 vip_mask）。
 
-        - 会员 / 已购该单曲 / 免费歌 -> local_play_url 是完整本地播放地址
-        - 非会员且未购买 + 会员歌 -> local_play_url 置 null（前端用 local_preview_url 播试听并弹购买提示），is_preview=True
+        播放权限（need_vip=1 的会员歌）—— 会员 **或** 已购该单曲，二者满足其一即可播完整版：
+        - 有效会员（user_vip：is_forever=1 或 expire_time > now()） -> 完整 local_play_url
+        - 已购买该单曲（user_music_purchase，永久有效）             -> 完整 local_play_url
+        - 都不是 -> local_play_url 置 null（前端用 local_preview_url 播试听并弹购买提示），is_preview=True
+        - 免费歌（need_vip=0） -> 任何人都给完整 local_play_url
         - play_url（第三方远程地址）不下发
+
+        另外返回两个标识给前端（2026-01 新增，按当前用户真实状态返回，免费歌/未登录也返回）：
+        - is_vip：当前用户是否有效会员（读 user_vip）
+        - is_purchased：当前用户是否已购买这首单曲（读 user_music_purchase，永久有效）
+        前端判断「能否播完整版」= isVip || isPurchased（等价于 localPlayUrl 是否为空）。
         """
         detail = self.music_repository.get_music_detail(music_id, user_id)
         if detail is None:
@@ -77,22 +85,26 @@ class MusicService:
             need_vip = int(detail.get("need_vip") or 0)
         except (TypeError, ValueError):
             need_vip = 0
-        if need_vip == 1:
-            try:
-                is_vip = self.vip_repository.is_vip(user_id)
-            except Exception as e:
-                logger.warning(f"会员状态查询失败，按非会员处理: {str(e)}")
-                is_vip = False
+
+        # 会员状态（user_vip）
+        try:
+            is_vip = bool(self.vip_repository.is_vip(user_id))
+        except Exception as e:
+            logger.warning(f"会员状态查询失败，按非会员处理: {str(e)}")
+            is_vip = False
+        # 已购状态（user_music_purchase，永久有效）
+        try:
+            purchased = bool(self.music_purchase_repository.is_purchased(user_id, music_id))
+        except Exception as e:
+            logger.warning(f"已购单曲查询失败，按未购买处理: {str(e)}")
             purchased = False
-            if not is_vip:
-                # 已购买该单曲（永久有效）也可以播完整版
-                try:
-                    purchased = self.music_purchase_repository.is_purchased(user_id, music_id)
-                except Exception as e:
-                    logger.warning(f"已购单曲查询失败，按未购买处理: {str(e)}")
-                    purchased = False
-            if not is_vip and not purchased:
-                mask_music_dict(detail, False)
+
+        # 会员歌且既不是会员也没买过 -> 屏蔽完整地址（只给试听）
+        if need_vip == 1 and not is_vip and not purchased:
+            mask_music_dict(detail, False)
+
+        detail["is_vip"] = is_vip
+        detail["is_purchased"] = purchased
         return ResultUtil.success(data=detail)
 
     # ---------- 播放权限（会员 + 已购单曲）屏蔽播放地址 ----------

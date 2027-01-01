@@ -83,12 +83,17 @@ try:
     ck("会员: 无 isPreview", not m.get("isPreview"))
     ck("会员: 详情带 duration / needVip / isLike",
        "duration" in m and m.get("needVip") == 1 and "isLike" in m)
+    ck("会员: isVip=true 且 isPurchased=false", m.get("isVip") is True and m.get("isPurchased") is False,
+       f"isVip={m.get('isVip')} isPurchased={m.get('isPurchased')}")
 
     d = get("getMusicDetail", {"musicId": SONG}, uid=NON_VIP_UID)
     m2 = d.get("data") or {}
     ck("非会员: localPlayUrl=null（B 方案）", m2.get("localPlayUrl") is None, m2.get("localPlayUrl"))
     ck("非会员: localPreviewUrl=试听地址", m2.get("localPreviewUrl") == PREVIEW, m2.get("localPreviewUrl"))
     ck("非会员: isPreview=true", m2.get("isPreview") is True, m2.get("isPreview"))
+    ck("非会员: isVip=false 且 isPurchased=false",
+       m2.get("isVip") is False and m2.get("isPurchased") is False,
+       f"isVip={m2.get('isVip')} isPurchased={m2.get('isPurchased')}")
     ck("非会员: 详情不返回 playUrl", "playUrl" not in m2, sorted(m2.keys()))
     ck("会员: 详情不返回 playUrl", "playUrl" not in m, sorted(m.keys()))
 

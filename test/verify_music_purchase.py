@@ -112,11 +112,19 @@ def main():
            and any(o.get("orderNo") == order_a for o in orders), f"total={res.get('total')}")
         ck("订单列表：isPurchased=false", all(o.get("isPurchased") is False for o in orders if o.get("orderNo") == order_a))
 
-        print("4) 播放权限：未购买的非会员只能试听")
+        print("4) 播放权限：未购买的非会员只能试听；详情返回 isVip / isPurchased 标识")
         res = call("GET", MUSIC_URL, "/service/music/getMusicDetail", {"musicId": paid_a})
         d = res.get("data") or {}
         ck("未购买：localPlayUrl=null 且 isPreview=true",
            res.get("status") == "SUCCESS" and d.get("localPlayUrl") in (None, "") and d.get("isPreview") is True, d.get("isPreview"))
+        ck("未购买非会员：isVip=false 且 isPurchased=false",
+           d.get("isVip") is False and d.get("isPurchased") is False, f"isVip={d.get('isVip')} isPurchased={d.get('isPurchased')}")
+        res = call("GET", MUSIC_URL, "/service/music/getMusicDetail", {"musicId": paid_a}, user_id=VIP_UID)
+        dv = res.get("data") or {}
+        ck("有效会员（未购买）：isVip=true、isPurchased=false、完整地址",
+           dv.get("isVip") is True and dv.get("isPurchased") is False and bool(dv.get("localPlayUrl"))
+           and not dv.get("isPreview"),
+           f"isVip={dv.get('isVip')} isPurchased={dv.get('isPurchased')}")
         res = call("GET", PAY_URL, "/service/pay/isMusicPurchased", {"musicId": paid_a})
         ck("isMusicPurchased=false", res.get("status") == "SUCCESS" and (res.get("data") or {}).get("isPurchased") is False, res.get("data"))
 
@@ -146,6 +154,9 @@ def main():
         d = res.get("data") or {}
         ck("已购：getMusicDetail 能拿到 localPlayUrl 完整地址且不再 isPreview",
            res.get("status") == "SUCCESS" and bool(d.get("localPlayUrl")) and not d.get("isPreview"), d.get("localPlayUrl"))
+        ck("已购非会员：isVip=false 但 isPurchased=true（永久有效）",
+           d.get("isVip") is False and d.get("isPurchased") is True,
+           f"isVip={d.get('isVip')} isPurchased={d.get('isPurchased')}")
         res = call("POST", PAY_URL, "/service/pay/createMusicOrder", {"musicId": paid_a})
         ck("已购后不能再下单（提示您已购买过该单曲）",
            res.get("status") == "FAIL" and "您已购买过该单曲" in (res.get("msg") or ""), res.get("msg"))
