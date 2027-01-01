@@ -85,6 +85,10 @@ try:
        "duration" in m and m.get("needVip") == 1 and "isLike" in m)
     ck("会员: isVip=true 且 isPurchased=false", m.get("isVip") is True and m.get("isPurchased") is False,
        f"isVip={m.get('isVip')} isPurchased={m.get('isPurchased')}")
+    db_price = mysql(f"select price from music where id={SONG};")
+    ck("会员: 详情带 price 且等于 music.price",
+       "price" in m and m.get("price") is not None and abs(float(m.get("price")) - float(db_price)) < 0.001,
+       f"api={m.get('price')} db={db_price}")
 
     d = get("getMusicDetail", {"musicId": SONG}, uid=NON_VIP_UID)
     m2 = d.get("data") or {}

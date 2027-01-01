@@ -36,17 +36,30 @@ MUSIC_COLUMNS = (
     "label",
     "lyrics",
     "need_vip",
+    "price",
     "duration",
     "local_preview_url",
 )
 
 
 def music_to_dict(music: Any) -> Dict[str, Any]:
-    """MusicModel 对象或原生 SQL 的 Row/Mapping → 字典（只取 MUSIC_COLUMNS 里的列）。"""
+    """MusicModel 对象或原生 SQL 的 Row/Mapping → 字典（只取 MUSIC_COLUMNS 里的列）。
+
+    price 是 MySQL DECIMAL（SQLAlchemy 读出来是 Decimal），这里统一转成 float，
+    方便接口直接返回数字给前端（0=不单卖，need_vip=1 且 price>0 才允许单曲购买）。
+    """
     if hasattr(music, "keys"):
         keys = music.keys()
-        return {k: music[k] for k in MUSIC_COLUMNS if k in keys}
-    return {k: getattr(music, k, None) for k in MUSIC_COLUMNS}
+        result = {k: music[k] for k in MUSIC_COLUMNS if k in keys}
+    else:
+        result = {k: getattr(music, k, None) for k in MUSIC_COLUMNS}
+    price = result.get("price")
+    if price is not None and not isinstance(price, float):
+        try:
+            result["price"] = float(price)
+        except (TypeError, ValueError):
+            result["price"] = None
+    return result
 
 
 def music_row_to_dict(row: Any) -> Dict[str, Any]:

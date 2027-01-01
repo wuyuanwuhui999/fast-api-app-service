@@ -1,6 +1,6 @@
 # music/models/music_model.py
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, DateTime, Text, func
+from sqlalchemy import Column, Integer, String, DateTime, Text, Numeric, func
 from common.config.common_database import Base
 
 
@@ -42,6 +42,8 @@ class MusicModel(Base):
     lyrics = Column(Text, nullable=True, comment="歌词")
     need_vip = Column(Integer, nullable=False, default=0, server_default="0",
                       comment="是否需要会员：1=会员专享 0=免费")
+    price = Column(Numeric(10, 2), nullable=False, default=0, server_default="0.00",
+                   comment="单曲价格（元）；0=不单卖，need_vip=1 且 price>0 才允许单曲购买")
     duration = Column(Integer, nullable=False, default=0, server_default="0",
                       comment="歌曲总时长（秒）")
     local_preview_url = Column(String(255), nullable=True,
