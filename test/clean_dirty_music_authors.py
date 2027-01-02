@@ -3,9 +3,11 @@
 
 背景 / 规则（与需求一致）：
   - music_authors.author_id 是第三方系统的歌手 id，很多是空的（NULL / 0）；
-  - 对「author_id 为空」的歌手行，用它的 author_name 到 music 表查 music.author_name：
-      * 查到（有同名歌曲）  -> 说明这个歌手在 music 里还有歌，保留；
-      * 查不到              -> 脏数据：删除 music_authors 这条记录，同时删除它的头像文件；
+  - 只处理「author_id 为空」的歌手行，满足下面任一条件就当作脏数据删除（同时删它的头像文件）：
+      1) 用它的 author_name 到 music 表查 music.author_name，**查不到同名歌曲** -> 脏数据；
+      2) 用它的 author_name 到 music_authors 里查，**还存在同一 author_name 且 author_id 非空的行**
+         （即同一个歌手有两条记录：一条没 author_id、一条有 author_id）-> 删掉没 author_id 这条，保留有 author_id 的；
+  - 其它（music 表有同名歌曲，且 music_authors 里没有同名且有 author_id 的重复行）保留；
   - 头像本地路径换算：avatar = '/static/music/images/xxx.jpg'
         本地 = <LOCAL_ROOT>/static/music/images/xxx.jpg
     （LOCAL_ROOT 默认 /Volumes/tf，nginx 的 /static/ 就是挂的 /Volumes/tf/static；
@@ -28,6 +30,7 @@
 
 其它：
   - author_name 对比用的是数据库里的 `=`（utf8mb4 排序规则，大小写不敏感），只做精确匹配，不做去空格/模糊匹配；
+  - 规则 2 只删「没 author_id」的那条，有 author_id 的重复行保留不动；
   - 只删除 music_authors 的行；不动 music 表；
   - 删除头像文件前会检查是否还被引用：music_authors.avatar（其它行）、music.cover、
     music_classify_relation.cover、music_order.cover、music_douyin.image / local_image；
@@ -116,14 +119,39 @@ def avatar_references(db, avatar: str, exclude_author_ids, existing_tables) -> l
     return refs
 
 
+# 两条删除规则的判断（都只作用于 author_id 为空的行）：
+#   规则1 no_music_match       : music 表里没有同名 author_name
+#   规则2 dup_with_author_id   : music_authors 里同一 author_name 还存在 author_id 非空的行（保留有 author_id 的那条）
+# 用两个「去重后的 author_name 集合」做 LEFT JOIN 一次算完（比每行相关子查询快很多）
+_FROM_JOIN = """
+    from music_authors a
+    left join (select distinct author_name from music
+               where author_name is not null) m on m.author_name = a.author_name
+    left join (select distinct author_name from music_authors
+               where author_id is not null and author_id <> 0 and author_name is not null) b
+               on b.author_name = a.author_name
+"""
+_NO_MUSIC_MATCH = "(m.author_name is null)"
+_DUP_WITH_AUTHOR_ID = "(b.author_name is not null)"
+
+
+def _empty_author_cond(null_only: bool) -> str:
+    return "a.author_id is null" if null_only else "(a.author_id is null or a.author_id = 0)"
+
+
+def _dirty_where(null_only: bool) -> str:
+    """脏数据条件：author_id 为空 且（music 表无同名作者 或 music_authors 里存在同名且有 author_id 的重复行）。"""
+    return f"{_empty_author_cond(null_only)} and ({_NO_MUSIC_MATCH} or {_DUP_WITH_AUTHOR_ID})"
+
+
 def fetch_dirty_rows(db, null_only: bool, limit: int):
-    """author_id 为空 且 music 表里没有同名作者 -> 脏数据候选。"""
-    empty_cond = "a.author_id is null" if null_only else "(a.author_id is null or a.author_id = 0)"
+    """author_id 为空 且 命中任一删除规则 -> 脏数据候选（带命中原因标记）。"""
     sql = f"""
-        select a.id, a.author_id, a.author_name, a.avatar
-        from music_authors a
-        where {empty_cond}
-          and not exists (select 1 from music m where m.author_name = a.author_name)
+        select a.id, a.author_id, a.author_name, a.avatar,
+               ({_NO_MUSIC_MATCH}) as no_music_match,
+               ({_DUP_WITH_AUTHOR_ID}) as dup_with_author_id
+        {_FROM_JOIN}
+        where {_dirty_where(null_only)}
         order by a.id
     """
     if limit and limit > 0:
@@ -134,14 +162,29 @@ def fetch_dirty_rows(db, null_only: bool, limit: int):
     return [dict(r) for r in db.execute(text(sql), params).mappings().all()]
 
 
+def row_reason(row) -> str:
+    """这一行为什么被判定成脏数据。"""
+    reasons = []
+    if row.get("no_music_match"):
+        reasons.append("music 表无同名作者")
+    if row.get("dup_with_author_id"):
+        reasons.append("music_authors 有同名且有 author_id 的重复行")
+    return "；".join(reasons) if reasons else "-"
+
+
 def fetch_stats(db, null_only: bool):
-    empty_cond = "author_id is null" if null_only else "(author_id is null or author_id = 0)"
-    total = db.execute(text(f"select count(*) from music_authors where {empty_cond}")).scalar()
-    dirty = db.execute(text(
-        f"select count(*) from music_authors a where {empty_cond.replace('author_id', 'a.author_id')} "
-        f"and not exists (select 1 from music m where m.author_name = a.author_name)"
-    )).scalar()
-    return int(total), int(dirty)
+    """返回 (空 author_id 总行数, 脏数据行数, 规则1命中数, 规则2命中数)。"""
+    sql = f"""
+        select count(*) as total_empty,
+               coalesce(sum({_NO_MUSIC_MATCH}), 0) as cnt_no_music,
+               coalesce(sum({_DUP_WITH_AUTHOR_ID}), 0) as cnt_dup,
+               coalesce(sum(({_NO_MUSIC_MATCH}) or ({_DUP_WITH_AUTHOR_ID})), 0) as cnt_dirty
+        {_FROM_JOIN}
+        where {_empty_author_cond(null_only)}
+    """
+    row = db.execute(text(sql)).mappings().first() or {}
+    return int(row.get("total_empty") or 0), int(row.get("cnt_dirty") or 0), \
+        int(row.get("cnt_no_music") or 0), int(row.get("cnt_dup") or 0)
 
 
 def main():
@@ -157,15 +200,16 @@ def main():
     db = SessionLocal()
     try:
         empty_label = "author_id IS NULL" if args.null_only else "author_id IS NULL 或 =0"
-        print(f"== 清理 music_authors 脏数据（{empty_label} 且 music 表无同名作者）"
+        print(f"== 清理 music_authors 脏数据（{empty_label} 且 [music 表无同名作者 或 music_authors 有同名且有 author_id 的重复行]）"
               f"  模式：{'预演(dry-run，不改库不删文件)' if args.dry_run else '执行删除（不备份，直接删）'}")
         print(f"   头像根目录：{args.base_path}")
 
-        total_empty, dirty_total = fetch_stats(db, args.null_only)
+        total_empty, dirty_total, cnt_no_music, cnt_dup = fetch_stats(db, args.null_only)
         dirty_rows = fetch_dirty_rows(db, args.null_only, args.limit)
         kept = total_empty - dirty_total
-        print(f"   空 author_id 的歌手行：{total_empty} 条（其中 music 表有同名歌曲、保留 {kept} 条；"
-              f"music 表没有同名歌曲、脏数据 {dirty_total} 条）")
+        print(f"   空 author_id 的歌手行：{total_empty} 条（保留 {kept} 条；脏数据 {dirty_total} 条）")
+        print(f"   脏数据原因：music 表无同名作者 {cnt_no_music} 条；"
+              f"music_authors 里存在同名且有 author_id 的重复行 {cnt_dup} 条（两类可能重叠）")
         if args.limit and args.limit > 0:
             print(f"   本次 --limit {args.limit}，只处理前 {len(dirty_rows)} 条")
         if not dirty_rows:
@@ -201,7 +245,8 @@ def main():
         show = plan if args.show_all else plan[:20]
         for r, local, exists, refs in show:
             print(f"     id={r['id']}  author_id={r['author_id']}  author_name={r['author_name']!r}  "
-                  f"avatar={r['avatar']!r}  file={'存在' if exists else ('无' if not local else '缺失')}")
+                  f"avatar={r['avatar']!r}  file={'存在' if exists else ('无' if not local else '缺失')}  "
+                  f"原因={row_reason(r)}")
         if len(show) < len(plan):
             print(f"     ... 共 {len(plan)} 条（加 --show-all 可全部打印）")
 
@@ -249,17 +294,10 @@ def main():
         for p, err in files_failed:
             print(f"   [失败] {p}: {err}")
 
-        # 3) 收尾核对
-        if args.null_only:
-            left = db.execute(text(
-                "select count(*) from music_authors a where a.author_id is null "
-                "and not exists (select 1 from music m where m.author_name = a.author_name)"
-            )).scalar()
-        else:
-            left = db.execute(text(
-                "select count(*) from music_authors a where (a.author_id is null or a.author_id = 0) "
-                "and not exists (select 1 from music m where m.author_name = a.author_name)"
-            )).scalar()
+        # 3) 收尾核对（两条规则都算）
+        left = db.execute(text(
+            f"select count(*) {_FROM_JOIN} where {_dirty_where(args.null_only)}"
+        )).scalar()
         print(f"3) 收尾核对：库里剩余的脏数据（同条件）{int(left)} 条")
         return 0
     finally:
