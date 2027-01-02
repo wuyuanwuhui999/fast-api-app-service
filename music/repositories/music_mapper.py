@@ -45,8 +45,9 @@ MUSIC_COLUMNS = (
 def music_to_dict(music: Any) -> Dict[str, Any]:
     """MusicModel 对象或原生 SQL 的 Row/Mapping → 字典（只取 MUSIC_COLUMNS 里的列）。
 
-    price 是 MySQL DECIMAL（SQLAlchemy 读出来是 Decimal），这里统一转成 float，
-    方便接口直接返回数字给前端（0=不单卖，need_vip=1 且 price>0 才允许单曲购买）。
+    price 是 MySQL DECIMAL(10,2)，这里统一转成两位小数的字符串（如 "0.00" / "3.50"）返回给前端：
+    JSON 数字无法保留末尾的 0（3.00 会被前端当整型 3），字符串才能带小数点；
+    0=不单卖，need_vip=1 且 price>0 才允许单曲购买。
     """
     if hasattr(music, "keys"):
         keys = music.keys()
@@ -54,9 +55,11 @@ def music_to_dict(music: Any) -> Dict[str, Any]:
     else:
         result = {k: getattr(music, k, None) for k in MUSIC_COLUMNS}
     price = result.get("price")
-    if price is not None and not isinstance(price, float):
+    if price is not None:
+        # 统一返回两位小数字符串（如 "3.50"）：JSON 数字 3.00 前端会被当成 3（看起来像整型），
+        # 字符串能保留小数点；前端展示直接显示，需要计算时 Number(price)
         try:
-            result["price"] = float(price)
+            result["price"] = f"{float(price):.2f}"
         except (TypeError, ValueError):
             result["price"] = None
     return result

@@ -39,13 +39,13 @@ def items(resp):
     d = resp.get("data")
     return d if isinstance(d, list) else []
 
-orig = mysql(f"select concat_ws('|', need_vip, ifnull(local_preview_url,'NULL'), ifnull(local_play_url,'NULL')) from music where id={SONG};").splitlines()[0]
-need, prev, full = orig.split("|")
+orig = mysql(f"select concat_ws('|', need_vip, ifnull(local_preview_url,'NULL'), ifnull(local_play_url,'NULL'), price) from music where id={SONG};").splitlines()[0]
+need, prev, full, orig_price = orig.split("|")
 kw = mysql(f"select left(song_name, 4) from music where id={SONG};")
 
 try:
     # 先把这首歌临时设成会员专享（带试听地址）
-    mysql(f"update music set need_vip=1, local_preview_url='{PREVIEW}' where id={SONG};")
+    mysql(f"update music set need_vip=1, local_preview_url='{PREVIEW}', price=3.50 where id={SONG};")
 
     print(f"1) 分类列表 getMusicListByCategoryId（BASE={BASE}）")
     r = get("getMusicListByCategoryId", {"categoryId": 68, "pageNum": 1, "pageSize": 5})
@@ -55,6 +55,9 @@ try:
     ck("列表不返回 playUrl", all("playUrl" not in m for m in lst))
     ck("列表每条都有 duration", all("duration" in m for m in lst), [m.get("duration") for m in lst][:3])
     ck("列表带 needVip", all("needVip" in m for m in lst))
+    ck("列表 price 也是两位小数字符串",
+       all(isinstance(m.get("price"), str) and len(m.get("price").split(".")[-1]) == 2 for m in lst),
+       [m.get("price") for m in lst][:3])
     ck("列表带 duration", all("duration" in m for m in lst))
 
     print("2) 普通搜索 searchMusic")
@@ -66,6 +69,8 @@ try:
     hit = [m for m in lst if m.get("id") == SONG]
     ck("搜索能命中目标歌（隐藏了播放地址）", len(hit) == 1 and "localPlayUrl" not in hit[0] and hit[0].get("needVip") == 1,
        hit[0].get("needVip") if hit else "未命中")
+    ck("搜索结果 price 保留两位小数（3.50 显示为字符串）", len(hit) == 1 and hit[0].get("price") == "3.50",
+       hit[0].get("price") if hit else "未命中")
 
     print("3) 智能搜索 searchMusic(searchMode=smart，用已缓存的 周杰伦)")
     r = get("searchMusic", {"keyword": "周杰伦", "pageNum": 1, "pageSize": 5, "searchMode": "smart",
@@ -86,9 +91,11 @@ try:
     ck("会员: isVip=true 且 isPurchased=false", m.get("isVip") is True and m.get("isPurchased") is False,
        f"isVip={m.get('isVip')} isPurchased={m.get('isPurchased')}")
     db_price = mysql(f"select price from music where id={SONG};")
-    ck("会员: 详情带 price 且等于 music.price",
-       "price" in m and m.get("price") is not None and abs(float(m.get("price")) - float(db_price)) < 0.001,
-       f"api={m.get('price')} db={db_price}")
+    ck("会员: 详情 price 是两位小数字符串且等于 music.price（3.50）",
+       isinstance(m.get("price"), str) and m.get("price") == "3.50" and float(db_price) == 3.5,
+       f"api={m.get('price')!r} db={db_price}")
+    ck("会员: 详情 price 保留小数点（不是整型 3 / 3.0）",
+       m.get("price") == "3.50", m.get("price"))
 
     d = get("getMusicDetail", {"musicId": SONG}, uid=NON_VIP_UID)
     m2 = d.get("data") or {}
@@ -139,7 +146,7 @@ try:
         except Exception as e:
             ck(f"{path}: 首条含 duration", False, str(e)[:60])
 finally:
-    mysql(f"update music set need_vip={need}, local_preview_url={'NULL' if prev == 'NULL' else chr(39)+prev+chr(39)} where id={SONG};")
+    mysql(f"update music set need_vip={need}, local_preview_url={'NULL' if prev == 'NULL' else chr(39)+prev+chr(39)}, price={orig_price} where id={SONG};")
     print("  还原:", mysql(f"select concat_ws('|', need_vip, ifnull(local_preview_url,'NULL')) from music where id={SONG};"))
 
 print()
