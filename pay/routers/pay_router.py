@@ -63,6 +63,37 @@ async def get_vip_package_list(
     return await pay_service.get_vip_package_list()
 
 
+@router.get("/getPendingVipOrder", response_model=ResultEntity)
+async def get_pending_vip_order(
+    current_user_id: str = Depends(get_user_id_from_header),
+    pay_service: PayService = Depends()
+) -> ResultEntity:
+    """
+    查询当前用户的待支付会员订单（vip_order.pay_status=0，取最新一笔）
+
+    返回字段：hasPendingOrder / orderNo / payStatus / payType / payTime / price / packageId /
+    packageName / durationDays / vipStartTime / vipExpireTime / createTime
+    （没有待支付订单时 hasPendingOrder=false，其余订单字段为 null）
+    """
+    return await pay_service.get_pending_vip_order(user_id=current_user_id)
+
+
+@router.post("/cancelVipOrder", response_model=ResultEntity)
+async def cancel_vip_order(
+    orderNo: str = Query(..., description="订单号"),
+    current_user_id: str = Depends(get_user_id_from_header),
+    pay_service: PayService = Depends()
+) -> ResultEntity:
+    """
+    取消待支付的会员订单（payStatus 0 -> 2）
+
+    - 只能取消自己的待支付订单：不存在 / 别人的订单 -> FAIL「订单不存在」
+    - 已支付 -> FAIL「订单已支付，无法取消」；已取消 -> 幂等 SUCCESS「订单已取消」
+    - 已取消的订单不能再支付（payVipOrder 会提示「订单状态不可支付」）
+    """
+    return await pay_service.cancel_vip_order(user_id=current_user_id, order_no=orderNo)
+
+
 @router.post("/createVipOrder", response_model=ResultEntity)
 async def create_vip_order(
     packageId: int = Query(..., description="套餐ID（getVipPackageList 返回的 id）"),

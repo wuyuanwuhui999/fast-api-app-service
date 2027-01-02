@@ -55,6 +55,23 @@ class VipOrderRepository:
             VipOrderModel.order_no == order_no
         ).first()
 
+    def get_pending_order(self, user_id: str) -> Optional[VipOrderModel]:
+        """当前用户最近的待支付会员订单（vip_order.pay_status = 0）；没有返回 None。"""
+        if not user_id:
+            return None
+        return self.db.query(VipOrderModel).filter(
+            VipOrderModel.user_id == user_id,
+            VipOrderModel.pay_status == 0,
+        ).order_by(VipOrderModel.id.desc()).first()
+
+    def cancel_order(self, order_no: str, user_id: str) -> int:
+        """把待支付会员订单改为「已取消」（已支付/已取消的不动）；返回受影响行数。"""
+        return self.db.query(VipOrderModel).filter(
+            VipOrderModel.order_no == order_no,
+            VipOrderModel.user_id == user_id,
+            VipOrderModel.pay_status == 0,
+        ).update({VipOrderModel.pay_status: 2}, synchronize_session=False)
+
     def lock_user_vip(self, user_id: str) -> Optional[UserVipModel]:
         """锁住该用户的会员行（SELECT ... FOR UPDATE），避免并发支付重复叠加天数。"""
         return self.db.query(UserVipModel).filter(

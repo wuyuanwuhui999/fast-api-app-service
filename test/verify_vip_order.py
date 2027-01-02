@@ -144,6 +144,54 @@ try:
     ck("不存在的订单 -> FAIL", r.get("status") == "FAIL", r.get("msg"))
     r = post("payVipOrder", {"orderNo": o3}, VIP_UID)
     ck("别人的订单 -> FAIL（不能替他人支付）", r.get("status") == "FAIL", r.get("msg"))
+
+    print("6) 待支付会员订单查询 getPendingVipOrder + 取消 cancelVipOrder")
+    expire_before = mysql(f"select expire_time from user_vip where user_id='{NEW_UID}';")
+    r = get("getPendingVipOrder", {}, NEW_UID)
+    d = r.get("data") or {}
+    ck("没有待支付订单：hasPendingOrder=false 且订单字段为 null",
+       r.get("status") == "SUCCESS" and d.get("hasPendingOrder") is False and d.get("orderNo") is None
+       and d.get("payStatus") is None, d)
+    r = post("createVipOrder", {"packageId": 1}, NEW_UID)
+    o4 = (r.get("data") or {}).get("orderNo")
+    created_orders.append(o4)
+    r = get("getPendingVipOrder", {}, NEW_UID)
+    d = r.get("data") or {}
+    ck("下单后 getPendingVipOrder：hasPendingOrder=true + 订单快照（月度/15.0/30 天/待支付/下单时间）",
+       r.get("status") == "SUCCESS" and d.get("hasPendingOrder") is True and d.get("orderNo") == o4
+       and d.get("payStatus") == 0 and d.get("packageName") == "月度套餐"
+       and abs(float(d.get("price") or 0) - 15.0) < 0.001 and d.get("durationDays") == 30
+       and d.get("createTime"), d)
+    r = post("cancelVipOrder", {"orderNo": o4}, NEW_UID)
+    d = r.get("data") or {}
+    ck("取消待支付订单：SUCCESS + payStatus=2 + msg 订单已取消",
+       r.get("status") == "SUCCESS" and d.get("payStatus") == 2 and "已取消" in (r.get("msg") or ""),
+       f"{r.get('msg')} payStatus={d.get('payStatus')}")
+    r = get("getPendingVipOrder", {}, NEW_UID)
+    ck("取消后 getPendingVipOrder：hasPendingOrder=false",
+       r.get("status") == "SUCCESS" and (r.get("data") or {}).get("hasPendingOrder") is False, r.get("data"))
+    ck("取消订单不改 user_vip（expire 不变）",
+       mysql(f"select expire_time from user_vip where user_id='{NEW_UID}';") == expire_before)
+    r = post("cancelVipOrder", {"orderNo": o4}, NEW_UID)
+    ck("重复取消幂等：SUCCESS + msg 订单已取消",
+       r.get("status") == "SUCCESS" and "已取消" in (r.get("msg") or ""), r.get("msg"))
+    r = post("payVipOrder", {"orderNo": o4}, NEW_UID)
+    ck("已取消订单不能支付（订单状态不可支付）",
+       r.get("status") == "FAIL" and "不可支付" in (r.get("msg") or ""), r.get("msg"))
+    r = post("cancelVipOrder", {"orderNo": o3}, NEW_UID)
+    ck("已支付订单不能取消（订单已支付，无法取消）",
+       r.get("status") == "FAIL" and "已支付" in (r.get("msg") or ""), r.get("msg"))
+    r = post("cancelVipOrder", {"orderNo": "VIP-NOT-EXIST"}, NEW_UID)
+    ck("不存在的订单取消被拦（订单不存在）",
+       r.get("status") == "FAIL" and "订单不存在" in (r.get("msg") or ""), r.get("msg"))
+    r = post("createVipOrder", {"packageId": 1}, VIP_UID)
+    o5 = (r.get("data") or {}).get("orderNo")
+    created_orders.append(o5)
+    r = post("cancelVipOrder", {"orderNo": o5}, NEW_UID)
+    ck("别人的待支付订单不能取消（订单不存在）",
+       r.get("status") == "FAIL" and "订单不存在" in (r.get("msg") or ""), r.get("msg"))
+    ck("取消别人订单失败后它仍是待支付",
+       mysql(f"select pay_status from vip_order where order_no='{o5}';") == "0")
 finally:
     for o in created_orders:
         if o:

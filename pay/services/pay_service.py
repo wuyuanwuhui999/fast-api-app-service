@@ -68,6 +68,101 @@ class PayService:
             "last_order_no": info.get("last_order_no"),
         }
 
+    @staticmethod
+    def _vip_order_simple_payload(order) -> Dict[str, Any]:
+        """会员订单快照返回体（getPendingVipOrder / cancelVipOrder 用，不含 user_vip 状态）。"""
+        return {
+            "order_no": getattr(order, "order_no", None),
+            "pay_status": getattr(order, "pay_status", None),
+            "pay_type": getattr(order, "pay_type", None),
+            "pay_time": getattr(order, "pay_time", None),
+            "price": float(order.price) if getattr(order, "price", None) is not None else None,
+            "package_id": getattr(order, "package_id", None),
+            "package_name": getattr(order, "package_name", None),
+            "duration_days": getattr(order, "duration_days", None),
+            "vip_start_time": getattr(order, "vip_start_time", None),
+            "vip_expire_time": getattr(order, "vip_expire_time", None),
+            "create_time": getattr(order, "create_time", None),
+        }
+
+    @classmethod
+    def _pending_vip_order_payload(cls, pending) -> Dict[str, Any]:
+        """待支付会员订单返回体（getPendingVipOrder 的 data）；没有待支付订单时 has_pending_order=False、其余为 null。"""
+        if pending is None:
+            return {
+                "has_pending_order": False,
+                "order_no": None,
+                "pay_status": None,
+                "pay_type": None,
+                "pay_time": None,
+                "price": None,
+                "package_id": None,
+                "package_name": None,
+                "duration_days": None,
+                "vip_start_time": None,
+                "vip_expire_time": None,
+                "create_time": None,
+            }
+        data = cls._vip_order_simple_payload(pending)
+        data["has_pending_order"] = True
+        return data
+
+    async def get_pending_vip_order(self, user_id: str) -> ResultEntity:
+        """查询当前用户的待支付会员订单（vip_order.pay_status=0，取最新一笔）。
+
+        会员页 / 下单前判断用：有待支付订单可以引导去支付（payVipOrder）或取消（cancelVipOrder）。
+        返回 hasPendingOrder + 订单快照（没有时 hasPendingOrder=false，其余字段为 null）。
+        """
+        if not user_id:
+            return ResultUtil.fail(msg="用户ID不能为空", data=None)
+        try:
+            pending = self.vip_order_repository.get_pending_order(user_id)
+        except Exception as e:
+            logger.error(f"查询待支付会员订单失败: {str(e)}", exc_info=True)
+            return ResultUtil.fail(msg=f"查询待支付会员订单失败: {str(e)}", data=None)
+        return ResultUtil.success(data=self._pending_vip_order_payload(pending))
+
+    async def cancel_vip_order(self, user_id: str, order_no: str) -> ResultEntity:
+        """取消待支付的会员订单（pay_status 0 -> 2）。
+
+        - 只能取消自己的待支付订单；别人的 / 不存在的订单 -> 「订单不存在」
+        - 已支付 -> 「订单已支付，无法取消」；已取消 -> 幂等返回 SUCCESS（msg「订单已取消」）
+        - 已取消的订单不能再支付（payVipOrder 会提示「订单状态不可支付」）
+        - 取消不涉及退款（本来就没支付）；不支持退款
+        """
+        if not user_id:
+            return ResultUtil.fail(msg="用户ID不能为空", data=None)
+        if not order_no or not order_no.strip():
+            return ResultUtil.fail(msg="订单号不能为空", data=None)
+        order_no = order_no.strip()
+
+        order = self.vip_order_repository.get_order(order_no)
+        if order is None or getattr(order, "user_id", None) != user_id:
+            return ResultUtil.fail(msg="订单不存在", data=None)
+        pay_status = int(getattr(order, "pay_status", 0) or 0)
+        if pay_status == 1:
+            return ResultUtil.fail(msg="订单已支付，无法取消", data=None)
+        if pay_status == 2:
+            return ResultUtil.success(data=self._vip_order_simple_payload(order), msg="订单已取消")
+        if pay_status != 0:
+            return ResultUtil.fail(msg="订单状态不可取消", data=None)
+
+        try:
+            affected = self.vip_order_repository.cancel_order(order_no, user_id)
+            self.vip_order_repository.commit()
+            if affected != 1:
+                # 并发：查询后到更新前被支付/取消
+                fresh = self.vip_order_repository.get_order(order_no)
+                if fresh is not None and int(getattr(fresh, "pay_status", 0) or 0) == 2:
+                    return ResultUtil.success(data=self._vip_order_simple_payload(fresh), msg="订单已取消")
+                return ResultUtil.fail(msg="订单已支付，无法取消", data=None)
+            fresh = self.vip_order_repository.get_order(order_no)
+            return ResultUtil.success(data=self._vip_order_simple_payload(fresh or order), msg="订单已取消")
+        except Exception as e:
+            logger.error(f"取消会员订单失败: {str(e)}", exc_info=True)
+            self.vip_order_repository.rollback()
+            return ResultUtil.fail(msg=f"取消会员订单失败: {str(e)}", data=None)
+
     async def create_vip_order(self, user_id: str, package_id: int) -> ResultEntity:
         """创建会员订单（待支付）。
 
