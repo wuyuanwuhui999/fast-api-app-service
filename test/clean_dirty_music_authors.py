@@ -9,23 +9,24 @@
   - 头像本地路径换算：avatar = '/static/music/images/xxx.jpg'
         本地 = <LOCAL_ROOT>/static/music/images/xxx.jpg
     （LOCAL_ROOT 默认 /Volumes/tf，nginx 的 /static/ 就是挂的 /Volumes/tf/static；
-      可用 --base-path 覆盖，例如 --base-path /Volumes/tf）
+      可用 --base-path 覆盖）
 
 用法（在 fast-api-app-service 仓库根目录执行）：
-    .venv/bin/python test/clean_dirty_music_authors.py             # 预演：只统计 + 列出将删除的行，不改库、不删文件
-    .venv/bin/python test/clean_dirty_music_authors.py --execute   # 真正执行：先备份 JSON -> 删库 -> 删头像文件
+    .venv/bin/python test/clean_dirty_music_authors.py             # 直接执行：删除脏数据行 + 删对应头像文件
+    .venv/bin/python test/clean_dirty_music_authors.py --dry-run   # 只预演（统计 + 列出将删除的行），不改库不删文件
+
+说明：数据库和头像数据已经另外备份过了，脚本里**不做任何备份**，直接删除。
 
 可选参数：
-    --execute             真正删除（不加就是 dry-run 预演）
+    --dry-run             只预演，不改库、不删文件（默认直接删除）
     --null-only           只处理 author_id IS NULL（默认把 author_id = 0 也算空）
     --base-path PATH      头像相对路径（/static/...）的上级目录（默认 /Volumes/tf）
     --limit N             只处理前 N 条（调试用；按 id 升序取）
-    --backup PATH         备份 JSON 路径（--execute 时才写，默认写到系统临时目录）
     --force-avatar        头像文件即使还被别的表引用（music.cover 等）也强制删除；
                           默认跳过删除「被引用的共享头像文件」，只在报告里列出（避免把歌曲封面删坏）
-    --show-all            预演时打印全部待删除行（默认只打印前 20 条）
+    --show-all            打印全部待删除行（默认只打印前 20 条）
 
-说明：
+其它：
   - author_name 对比用的是数据库里的 `=`（utf8mb4 排序规则，大小写不敏感），只做精确匹配，不做去空格/模糊匹配；
   - 只删除 music_authors 的行；不动 music 表；
   - 删除头像文件前会检查是否还被引用：music_authors.avatar（其它行）、music.cover、
@@ -34,11 +35,8 @@
   - 文件不存在 / 头像为空 / 头像不是本地相对路径（http 链接等）只统计，不报错。
 """
 import argparse
-import json
 import os
 import sys
-import tempfile
-from datetime import datetime
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -148,20 +146,19 @@ def fetch_stats(db, null_only: bool):
 
 def main():
     parser = argparse.ArgumentParser(description="清理 music_authors 脏数据（author_id 为空且 music 表无同名作者）+ 删头像文件")
-    parser.add_argument("--execute", action="store_true", help="真正删除（不加就是 dry-run 预演）")
+    parser.add_argument("--dry-run", action="store_true", help="只预演，不改库、不删文件（默认直接删除）")
     parser.add_argument("--null-only", action="store_true", help="只处理 author_id IS NULL（默认 0 也算空）")
     parser.add_argument("--base-path", default=DEFAULT_BASE_PATH, help=f"头像相对路径（/static/...）的上级目录（默认 {DEFAULT_BASE_PATH}）")
     parser.add_argument("--limit", type=int, default=0, help="只处理前 N 条（按 id 升序；0=全部）")
-    parser.add_argument("--backup", default="", help="备份 JSON 路径（--execute 时默认写到系统临时目录）")
     parser.add_argument("--force-avatar", action="store_true", help="被其它表引用的头像文件也强制删除（默认跳过）")
-    parser.add_argument("--show-all", action="store_true", help="预演时打印全部待删除行")
+    parser.add_argument("--show-all", action="store_true", help="打印全部待删除行（默认只打印前 20 条）")
     args = parser.parse_args()
 
     db = SessionLocal()
     try:
         empty_label = "author_id IS NULL" if args.null_only else "author_id IS NULL 或 =0"
         print(f"== 清理 music_authors 脏数据（{empty_label} 且 music 表无同名作者）"
-              f"  模式：{'执行删除' if args.execute else '预演(dry-run，不改库不删文件)'}")
+              f"  模式：{'预演(dry-run，不改库不删文件)' if args.dry_run else '执行删除（不备份，直接删）'}")
         print(f"   头像根目录：{args.base_path}")
 
         total_empty, dirty_total = fetch_stats(db, args.null_only)
@@ -180,14 +177,11 @@ def main():
 
         # 逐条检查头像文件：路径、是否存在、是否被其它数据引用
         plan = []          # 每行：(row, local_path, exists, refs)
-        file_paths = {}    # 本地路径 -> 引用它的脏数据 id 列表（去重后删一次）
         for r in dirty_rows:
             local = resolve_local_path(r.get("avatar"), args.base_path)
             exists = bool(local and os.path.isfile(local))
             refs = avatar_references(db, r.get("avatar"), dirty_ids, existing_tables) if exists else []
             plan.append((r, local, exists, refs))
-            if exists:
-                file_paths.setdefault(local, []).append(int(r["id"]))
 
         with_avatar = [p for p in plan if p[1]]
         exists_files = [p for p in plan if p[2]]
@@ -211,27 +205,11 @@ def main():
         if len(show) < len(plan):
             print(f"     ... 共 {len(plan)} 条（加 --show-all 可全部打印）")
 
-        if not args.execute:
-            print("\n== 预演结束：没有改库也没有删文件。确认无误后加 --execute 真正执行。")
+        if args.dry_run:
+            print("\n== 预演结束：没有改库也没有删文件。去掉 --dry-run 就会直接删除。")
             return 0
 
-        # ---------- 真正执行 ----------
-        # 1) 备份
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        backup_path = args.backup or os.path.join(tempfile.gettempdir(), f"music_authors_dirty_backup_{ts}.json")
-        backup_data = {
-            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "rule": "music_authors.author_id 为空 且 music 表无同名 author_name；删除该行 + 删头像文件",
-            "rows": dirty_rows,
-            "avatar_files_to_delete": deletable_files,
-            "avatar_files_shared_skipped": shared_files,
-            "avatar_files_missing": [p[1] for p in missing_files],
-        }
-        with open(backup_path, "w", encoding="utf-8") as f:
-            json.dump(backup_data, f, ensure_ascii=False, indent=2)
-        print(f"\n1) 已备份 {len(dirty_rows)} 条待删除行 -> {backup_path}")
-
-        # 2) 删库（分批 DELETE，一个事务提交）
+        # 1) 删库（分批 DELETE，一个事务提交）
         deleted_rows = 0
         try:
             batch = 500
@@ -244,9 +222,9 @@ def main():
         except Exception:
             db.rollback()
             raise
-        print(f"2) 已删除 music_authors 行：{deleted_rows} 条（预期 {len(dirty_rows)} 条）")
+        print(f"\n1) 已删除 music_authors 行：{deleted_rows} 条（预期 {len(dirty_rows)} 条）")
 
-        # 3) 删头像文件（去重；被引用且没 --force-avatar 的跳过）
+        # 2) 删头像文件（去重；被引用且没 --force-avatar 的跳过）
         files_deleted, files_skipped, files_failed = [], [], []
         for p in deletable_files:
             try:
@@ -265,23 +243,24 @@ def main():
                     files_skipped.append((p, "不存在"))
                 except Exception as e:
                     files_failed.append((p, str(e)))
-        print(f"3) 已删除头像文件：{len(files_deleted)} 个；跳过 {len(files_skipped)} 个；失败 {len(files_failed)} 个")
+        print(f"2) 已删除头像文件：{len(files_deleted)} 个；跳过 {len(files_skipped)} 个；失败 {len(files_failed)} 个")
         if shared_files and not args.force_avatar:
             print(f"   被其它数据引用而保留的头像文件：{len(shared_files)} 个（--force-avatar 可强制删除）")
         for p, err in files_failed:
             print(f"   [失败] {p}: {err}")
 
-        # 4) 收尾核对
-        left = db.execute(text(
-            "select count(*) from music_authors a where (a.author_id is null or a.author_id = 0) "
-            "and not exists (select 1 from music m where m.author_name = a.author_name)"
-        )).scalar()
+        # 3) 收尾核对
         if args.null_only:
             left = db.execute(text(
                 "select count(*) from music_authors a where a.author_id is null "
                 "and not exists (select 1 from music m where m.author_name = a.author_name)"
             )).scalar()
-        print(f"4) 收尾核对：库里剩余的脏数据（同条件）{int(left)} 条；备份文件：{backup_path}")
+        else:
+            left = db.execute(text(
+                "select count(*) from music_authors a where (a.author_id is null or a.author_id = 0) "
+                "and not exists (select 1 from music m where m.author_name = a.author_name)"
+            )).scalar()
+        print(f"3) 收尾核对：库里剩余的脏数据（同条件）{int(left)} 条")
         return 0
     finally:
         db.close()
